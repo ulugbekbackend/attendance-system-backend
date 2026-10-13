@@ -1,0 +1,10 @@
+# To'g'ridan-to'g'ri bog'liqliklar. Pin qilingan to'liq ro'yxat — requirements.txt
+# (image ichida `pip freeze` bilan yangilanadi, README ga qarang).
+fastapi
+uvicorn
+insightface
+onnxruntime
+# opencv-python (to'liq) insightface orqali keladi; headless bilan birga o'rnatilsa cv2 to'qnashadi
+numpy
+python-multipart
+Pillow

@@ -1,0 +1,54 @@
+# --- Sirlar va muhit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets/
+
+# --- Ichki hujjatlar va yordamchi fayllar (faqat lokal) ---
+docs/
+CLAUDE.local.md
+.claude/
+
+# --- IDE va workspace ---
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+
+# --- OS fayllari ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Loglar, vaqtinchalik fayllar, backup ---
+*.log
+logs/
+tmp/
+*.tmp
+*.bak
+backups/
+*.dump
+*.sql.gz
+
+# --- Python / Django ---
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+db.sqlite3
+# selfilar va enroll rasmlari — biometrik, hech qachon repoga tushmaydi
+media/
+staticfiles/
+celerybeat-schedule*
+# yuz modeli fayllari (Docker build'da yuklanadi)
+*.onnx
+face_service/models/

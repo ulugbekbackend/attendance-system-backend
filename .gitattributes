@@ -1,0 +1,5 @@
+# Hamma matn fayllari repoda va ishchi nusxada LF (Docker/Linux bilan mos bo'lishi uchun)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

@@ -1,0 +1,34 @@
+from django.contrib.auth.models import AbstractUser
+from django.core.validators import RegexValidator
+from django.db import models
+
+phone_validator = RegexValidator(
+    regex=r"^998\d{9}$",
+    message="Telefon raqami 998XXXXXXXXX formatida bo'lishi kerak (faqat raqamlar).",
+)
+
+
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        EMPLOYEE = "employee", "Xodim"
+        MANAGER = "manager", "Menejer"
+        ADMIN = "admin", "Admin"
+
+    # Login telefon raqami bilan: username = normallashtirilgan telefon (998XXXXXXXXX).
+    username = models.CharField(
+        "telefon raqami",
+        max_length=12,
+        unique=True,
+        validators=[phone_validator],
+        help_text="998XXXXXXXXX formatida, faqat raqamlar. Masalan: 998901234567",
+        error_messages={"unique": "Bu telefon raqami bilan foydalanuvchi allaqachon mavjud."},
+    )
+    role = models.CharField("rol", max_length=16, choices=Role.choices, default=Role.EMPLOYEE)
+
+    class Meta:
+        verbose_name = "foydalanuvchi"
+        verbose_name_plural = "foydalanuvchilar"
+
+    def __str__(self):
+        full_name = self.get_full_name()
+        return f"{full_name} ({self.username})" if full_name else self.username
