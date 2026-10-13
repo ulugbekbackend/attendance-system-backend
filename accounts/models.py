@@ -32,3 +32,28 @@ class User(AbstractUser):
     def __str__(self):
         full_name = self.get_full_name()
         return f"{full_name} ({self.username})" if full_name else self.username
+
+
+class ConsentText(models.Model):
+    """Biometrik ma'lumotga rozilik matni. Ilova faol matnni backend'dan oladi."""
+
+    version = models.PositiveIntegerField("versiya", unique=True)
+    text = models.TextField("matn")
+    is_active = models.BooleanField("faol", default=False)
+    created_at = models.DateTimeField("yaratilgan", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "rozilik matni"
+        verbose_name_plural = "rozilik matnlari"
+        ordering = ["-version"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["is_active"],
+                condition=models.Q(is_active=True),
+                name="consent_text_single_active",
+                violation_error_message="Faqat bitta rozilik matni faol bo'lishi mumkin.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"v{self.version}" + (" (faol)" if self.is_active else "")
