@@ -63,3 +63,13 @@ Testlar Postgres + pgvector talab qiladi (`docker compose up db`).
 - Backend: `requirements.txt` — `pip freeze` bilan pin qilingan to'liq ro'yxat.
 - `face_service`: `face_service/requirements.in` — to'g'ridan-to'g'ri bog'liqliklar,
   `face_service/requirements.txt` — image ichida `pip freeze` bilan pin qilingan to'liq ro'yxat.
+
+## Yo'l xaritasi
+
+Butun tizim bo'yicha (backend, web panel, mobil ilova):
+
+- ✅ **Poydevor** — Django API skeleti, yuz servisi, Docker, CI
+- 🟡 **MVP** — ✅ ma'lumotlar modeli va admin · ⬜ yuzni tanish servisi · ⬜ check-in / check-out API · ⬜ mobil ilova · ⬜ bitta filialda pilot
+- ⬜ **Ishonchlilik** — rasm bilan aldashdan himoya (liveness), yuk testi, xatolarni kuzatish
+- ⬜ **Boshqaruv paneli** — HR va rahbarlar uchun web panel
+- ⬜ **Avtomatlashtirish** — kelmaganlarni avtomatik belgilash, oylik Excel tabel, Telegram xabarlari
