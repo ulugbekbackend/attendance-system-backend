@@ -54,6 +54,7 @@ services:
         FACE_MODEL_NAME: ${FACE_MODEL_NAME:-buffalo_l}
     environment:
       FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN}
+      FACE_SERVICE_WORKERS: ${FACE_SERVICE_WORKERS:-3}
       OMP_NUM_THREADS: "2"
     # ports YO'Q — faqat docker ichki tarmog'ida (backend -> http://face_service:8001)
     expose:

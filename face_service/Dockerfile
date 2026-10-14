@@ -35,4 +35,6 @@ RUN useradd --create-home --uid 1000 appuser
 USER appuser
 
 EXPOSE 8001
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "3"]
+# Worker soni: FACE_SERVICE_WORKERS (har worker modelni alohida yuklaydi, ~0.5–1 GB RAM). exec — SIGTERM uvicorn'ga yetadi.
+ENV FACE_SERVICE_WORKERS=3
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port 8001 --workers ${FACE_SERVICE_WORKERS}"]
