@@ -47,7 +47,11 @@ services:
         condition: service_started
 
   face_service:
-    build: ./face_service
+    build:
+      context: ./face_service
+      target: runtime
+      args:
+        FACE_MODEL_NAME: ${FACE_MODEL_NAME:-buffalo_l}
     environment:
       FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN}
       OMP_NUM_THREADS: "2"
