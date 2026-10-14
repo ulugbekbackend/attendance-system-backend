@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
 
+from .forms import EmployeeCreationForm
 from .models import Branch, Employee, Shift, ShiftDay
 from .services import deactivate_employee, open_enroll, reset_face
 
@@ -44,6 +45,24 @@ class EmployeeAdmin(admin.ModelAdmin):
     autocomplete_fields = ("user",)
     readonly_fields = ("consent_given_at", "consent_version")
     actions = ["action_open_enroll", "action_reset_face", "action_deactivate"]
+
+    # Qo'shish sahifasi: login + parol + ism + filial/smena bitta formada.
+    add_fieldsets = (
+        ("Kirish ma'lumotlari", {"fields": ("phone", "password1", "password2")}),
+        ("Shaxsiy ma'lumotlar", {"fields": ("first_name", "last_name", "position")}),
+        ("Ish joyi", {"fields": ("branch", "shift", "can_enroll")}),
+    )
+
+    def get_form(self, request, obj=None, **kwargs):
+        if obj is None:
+            kwargs["form"] = EmployeeCreationForm
+        return super().get_form(request, obj, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        return self.add_fieldsets if obj is None else super().get_fieldsets(request, obj)
+
+    def get_readonly_fields(self, request, obj=None):
+        return () if obj is None else self.readonly_fields
 
     @admin.display(boolean=True, description="yuz ro'yxatda")
     def is_enrolled(self, obj):
