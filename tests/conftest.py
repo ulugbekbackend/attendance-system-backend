@@ -25,9 +25,19 @@ def unit_vector(index: int) -> list[float]:
     return vector
 
 
-# Rasm baytlari -> "kim" (fake face_service uchun).
-PERSON_A = b"photo-of-person-a"
-PERSON_B = b"photo-of-person-b"
+def tiny_jpeg(color) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), color).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+# Rasm baytlari -> "kim" (fake face_service uchun). Haqiqiy JPEG — API'dagi ImageField tekshiruvidan o'tadi.
+PERSON_A = tiny_jpeg((200, 30, 30))
+PERSON_B = tiny_jpeg((30, 30, 200))
 VECTORS = {PERSON_A: unit_vector(0), PERSON_B: unit_vector(1)}
 
 
