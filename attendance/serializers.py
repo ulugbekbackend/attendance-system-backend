@@ -4,6 +4,7 @@ from rest_framework import serializers
 from .models import Attendance
 from .nonce import CHALLENGES
 from .services import Location
+from .stats import worked_minutes_of
 
 
 def validate_photo_size(photo):
@@ -45,6 +46,10 @@ class NonceSerializer(serializers.Serializer):
 
 
 class AttendanceSerializer(serializers.ModelSerializer):
+    check_in_distance_m = serializers.SerializerMethodField(help_text="Kelishda filialgacha masofa, metr.")
+    check_out_distance_m = serializers.SerializerMethodField(help_text="Ketishda filialgacha masofa, metr.")
+    worked_minutes = serializers.SerializerMethodField(help_text="Kelish va ketish orasidagi vaqt, daqiqa.")
+
     class Meta:
         model = Attendance
         fields = [
@@ -60,7 +65,19 @@ class AttendanceSerializer(serializers.ModelSerializer):
             "check_out_status",
             "early_leave_minutes",
             "overtime_minutes",
+            "check_in_distance_m",
+            "check_out_distance_m",
+            "worked_minutes",
         ]
+
+    def get_check_in_distance_m(self, obj) -> int | None:
+        return None if obj.check_in_distance_m is None else round(obj.check_in_distance_m)
+
+    def get_check_out_distance_m(self, obj) -> int | None:
+        return None if obj.check_out_distance_m is None else round(obj.check_out_distance_m)
+
+    def get_worked_minutes(self, obj) -> int | None:
+        return worked_minutes_of(obj)
 
 
 class ResultSerializer(serializers.Serializer):
@@ -80,8 +97,25 @@ class TodaySerializer(serializers.Serializer):
 class HistoryQuerySerializer(serializers.Serializer):
     date_from = serializers.DateField(required=False)
     date_to = serializers.DateField(required=False)
+    filter = serializers.ChoiceField(choices=["on_time", "late"], required=False)
 
     def validate(self, attrs):
         if attrs.get("date_from") and attrs.get("date_to") and attrs["date_from"] > attrs["date_to"]:
             raise serializers.ValidationError("`from` sanasi `to` dan keyin bo'lishi mumkin emas.")
         return attrs
+
+
+class StatsQuerySerializer(serializers.Serializer):
+    month = serializers.RegexField(r"^\d{4}-(0[1-9]|1[0-2])$", required=False, help_text="YYYY-MM (standart: joriy oy)")
+
+
+class MonthlyStatsSerializer(serializers.Serializer):
+    month = serializers.CharField()
+    date_from = serializers.DateField()
+    date_to = serializers.DateField()
+    days_present = serializers.IntegerField(help_text="Kelgan (ish) kunlar")
+    on_time = serializers.IntegerField()
+    late = serializers.IntegerField()
+    late_minutes = serializers.IntegerField()
+    worked_minutes = serializers.IntegerField()
+    discipline_percent = serializers.IntegerField(allow_null=True, help_text="O'z vaqtida / kelgan kunlar, %")

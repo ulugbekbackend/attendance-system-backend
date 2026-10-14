@@ -353,3 +353,80 @@ def test_check_in_requires_challenge(auth, employee):
 
     assert response.status_code == 400
     assert "challenge" in response.json()["details"]
+
+
+# --- Oylik statistika, filtr, masofa va ishlangan vaqt ---
+
+
+def make_day(employee, day, check_in=(9, 0), check_out=(18, 0), late=0, distance=12.4):
+    return Attendance.objects.create(
+        employee=employee,
+        date=day,
+        expected_start=at(day, 9),
+        expected_end=at(day, 18),
+        check_in_at=at(day, *check_in),
+        check_in_status="late" if late else "on_time",
+        late_minutes=late,
+        check_out_at=at(day, *check_out) if check_out else None,
+        check_in_distance_m=distance,
+    )
+
+
+def test_history_has_distance_and_worked_minutes(auth, employee):
+    make_day(employee, MONDAY, check_in=(8, 48), check_out=(18, 5))
+
+    with time_machine.travel(at(MONDAY, 20), tick=False):
+        record = auth.get("/api/v1/attendance/history/").json()["results"][0]
+
+    assert record["check_in_distance_m"] == 12
+    assert record["check_out_distance_m"] is None
+    assert record["worked_minutes"] == 9 * 60 + 17
+
+
+def test_history_filter(auth, employee):
+    make_day(employee, date(2026, 10, 9))
+    make_day(employee, MONDAY, check_in=(9, 18), late=18)
+
+    with time_machine.travel(at(MONDAY, 20), tick=False):
+        late = auth.get("/api/v1/attendance/history/?filter=late").json()["results"]
+        on_time = auth.get("/api/v1/attendance/history/?filter=on_time").json()["results"]
+        bad = auth.get("/api/v1/attendance/history/?filter=xyz")
+
+    assert [r["date"] for r in late] == ["2026-10-12"]
+    assert [r["date"] for r in on_time] == ["2026-10-09"]
+    assert bad.status_code == 400
+
+
+def test_monthly_stats(auth, employee):
+    make_day(employee, date(2026, 10, 1))  # 9 soat
+    make_day(employee, date(2026, 10, 2), check_in=(9, 18), late=18)  # 8:42
+    make_day(employee, date(2026, 10, 5), check_out=None)  # ketish yo'q
+    make_day(employee, date(2026, 9, 30))  # boshqa oy
+    make_day(EmployeeFactory(), date(2026, 10, 1))  # boshqa xodim
+
+    with time_machine.travel(at(MONDAY, 12), tick=False):
+        body = auth.get("/api/v1/attendance/stats/").json()
+
+    assert body == {
+        "month": "2026-10",
+        "date_from": "2026-10-01",
+        "date_to": "2026-10-31",
+        "days_present": 3,
+        "on_time": 2,
+        "late": 1,
+        "late_minutes": 18,
+        "worked_minutes": 9 * 60 + 8 * 60 + 42,
+        "discipline_percent": 67,
+    }
+
+
+def test_monthly_stats_other_month_and_empty(auth, employee):
+    make_day(employee, date(2026, 9, 30))
+
+    september = auth.get("/api/v1/attendance/stats/?month=2026-09").json()
+    empty = auth.get("/api/v1/attendance/stats/?month=2026-08").json()
+    bad = auth.get("/api/v1/attendance/stats/?month=2026-13")
+
+    assert (september["days_present"], september["discipline_percent"]) == (1, 100)
+    assert (empty["days_present"], empty["discipline_percent"]) == (0, None)
+    assert bad.status_code == 400

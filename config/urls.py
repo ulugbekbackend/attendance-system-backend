@@ -28,6 +28,7 @@ api_v1 = [
     path("attendance/check-out/", attendance.CheckOutView.as_view(), name="check-out"),
     path("attendance/today/", attendance.TodayView.as_view(), name="today"),
     path("attendance/history/", attendance.HistoryView.as_view(), name="history"),
+    path("attendance/stats/", attendance.StatsView.as_view(), name="stats"),
     # Rasmlar (manager / admin)
     path("photos/<str:kind>/<int:pk>/", attendance.PhotoView.as_view(), name="photo"),
 ]

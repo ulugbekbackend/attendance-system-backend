@@ -25,12 +25,15 @@ from .serializers import (
     AttendanceSerializer,
     CheckInputSerializer,
     HistoryQuerySerializer,
+    MonthlyStatsSerializer,
     NonceSerializer,
     ResultSerializer,
+    StatsQuerySerializer,
     TodaySerializer,
 )
 from .services import Submission, perform_check_in, perform_check_out
 from .shifts import get_shift_window
+from .stats import monthly_stats
 
 
 def result_response(result) -> Response:
@@ -117,21 +120,52 @@ class HistoryView(ListAPIView):
         parameters=[
             OpenApiParameter("from", str, description="YYYY-MM-DD (standart: 30 kun oldin)"),
             OpenApiParameter("to", str, description="YYYY-MM-DD (standart: bugun)"),
+            OpenApiParameter(
+                "filter", str, enum=["on_time", "late"], description="Faqat o'z vaqtida / kechikkan kunlar"
+            ),
         ]
     )
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
 
     def get_queryset(self):
-        params = {"date_from": self.request.query_params.get("from"), "date_to": self.request.query_params.get("to")}
+        params = {
+            "date_from": self.request.query_params.get("from"),
+            "date_to": self.request.query_params.get("to"),
+            "filter": self.request.query_params.get("filter"),
+        }
         query = HistoryQuerySerializer(data={k: v for k, v in params.items() if v})
         query.is_valid(raise_exception=True)
         today = timezone.localdate()
         date_to = query.validated_data.get("date_to", today)
         date_from = query.validated_data.get("date_from", date_to - timedelta(days=30))
-        return Attendance.objects.filter(
+        queryset = Attendance.objects.filter(
             employee=self.request.user.employee, date__gte=date_from, date__lte=date_to
         ).order_by("-date")
+        if status_filter := query.validated_data.get("filter"):
+            queryset = queryset.filter(check_in_status=status_filter)
+        return queryset
+
+
+class StatsView(APIView):
+    """Xodimning oylik ko'rsatkichlari (standart: server bo'yicha joriy oy)."""
+
+    permission_classes = [IsEmployee]
+
+    @extend_schema(
+        parameters=[OpenApiParameter("month", str, description="YYYY-MM (standart: joriy oy)")],
+        responses=MonthlyStatsSerializer,
+    )
+    def get(self, request):
+        month = request.query_params.get("month")
+        query = StatsQuerySerializer(data={"month": month} if month else {})
+        query.is_valid(raise_exception=True)
+        if month := query.validated_data.get("month"):
+            year, month_number = map(int, month.split("-"))
+        else:
+            today = timezone.localdate()
+            year, month_number = today.year, today.month
+        return Response(MonthlyStatsSerializer(monthly_stats(request.user.employee, year, month_number)).data)
 
 
 PHOTO_SOURCES = {
