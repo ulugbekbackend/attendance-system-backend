@@ -13,7 +13,7 @@ from attendance.models import AttendanceAttempt
 from config.exceptions import ApiError
 from faces.models import FaceTemplate
 from organization.models import Branch, Employee, Shift
-from organization.services import deactivate_employee, open_enroll, reset_face
+from organization.services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
 from .daily import daily_rows, summary
 from .permissions import IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
@@ -223,6 +223,13 @@ class EmployeeViewSet(
         return Response(self._detail(employee))
 
     @extend_schema(request=None, responses=PanelEmployeeSerializer)
+    @action(detail=True, methods=["post"], url_path="close-enroll")
+    def close_enroll(self, request, pk=None):
+        employee = self._active_employee()
+        close_enroll(employee)
+        return Response(self._detail(employee))
+
+    @extend_schema(request=None, responses=PanelEmployeeSerializer)
     @action(detail=True, methods=["post"], url_path="reset-face")
     def reset_face(self, request, pk=None):
         employee = self._active_employee()
@@ -234,6 +241,15 @@ class EmployeeViewSet(
     def deactivate(self, request, pk=None):
         employee = self._active_employee()
         deactivate_employee(employee)
+        return Response(self._detail(employee))
+
+    @extend_schema(request=None, responses=PanelEmployeeSerializer)
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        employee = self.get_object()
+        if employee.is_active:
+            raise ApiError("already_active", "Xodim allaqachon faol.", status.HTTP_409_CONFLICT)
+        activate_employee(employee)
         return Response(self._detail(employee))
 
     @extend_schema(request=SetPasswordSerializer, responses={204: None})

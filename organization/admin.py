@@ -2,7 +2,7 @@ from django.contrib import admin, messages
 
 from .forms import EmployeeCreationForm
 from .models import Branch, Employee, Shift, ShiftDay
-from .services import deactivate_employee, open_enroll, reset_face
+from .services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
 
 @admin.register(Branch)
@@ -44,7 +44,7 @@ class EmployeeAdmin(admin.ModelAdmin):
     list_select_related = ("user", "branch", "shift")
     autocomplete_fields = ("user",)
     readonly_fields = ("consent_given_at", "consent_version")
-    actions = ["action_open_enroll", "action_reset_face", "action_deactivate"]
+    actions = ["action_open_enroll", "action_close_enroll", "action_reset_face", "action_deactivate", "action_activate"]
 
     # Qo'shish sahifasi: login + parol + ism + filial/smena bitta formada.
     add_fieldsets = (
@@ -82,6 +82,12 @@ class EmployeeAdmin(admin.ModelAdmin):
             open_enroll(employee)
         self.message_user(request, f"{queryset.count()} ta xodimga yuz ro'yxatiga ruxsat berildi.", messages.SUCCESS)
 
+    @admin.action(description="Yuz ro'yxatini yopish")
+    def action_close_enroll(self, request, queryset):
+        for employee in queryset:
+            close_enroll(employee)
+        self.message_user(request, f"{queryset.count()} ta xodimning yuz ro'yxati yopildi.", messages.SUCCESS)
+
     @admin.action(description="Yuzni qayta o'rnatish (eski shablonlar o'chadi)")
     def action_reset_face(self, request, queryset):
         for employee in queryset:
@@ -93,3 +99,11 @@ class EmployeeAdmin(admin.ModelAdmin):
         for employee in queryset:
             deactivate_employee(employee)
         self.message_user(request, f"{queryset.count()} ta xodim deaktiv qilindi.", messages.SUCCESS)
+
+    @admin.action(description="Qayta faollashtirish")
+    def action_activate(self, request, queryset):
+        inactive = queryset.filter(is_active=False)
+        count = inactive.count()
+        for employee in inactive:
+            activate_employee(employee)
+        self.message_user(request, f"{count} ta xodim qayta faollashtirildi.", messages.SUCCESS)

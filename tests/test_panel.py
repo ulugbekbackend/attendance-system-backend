@@ -268,6 +268,8 @@ def test_update_employee_and_actions(manager, branch, django_capture_on_commit_c
     assert (patched["first_name"], patched["shift"]["name"]) == ("Yangi", "Yangi smena")
 
     assert api.post(f"{url}/open-enroll/").json()["can_enroll"] is True
+    assert api.post(f"{url}/close-enroll/").json()["can_enroll"] is False
+    assert api.post(f"{url}/open-enroll/").json()["can_enroll"] is True
     with django_capture_on_commit_callbacks(execute=True):
         reset = api.post(f"{url}/reset-face/").json()
     assert (reset["is_enrolled"], reset["can_enroll"]) == (False, True)
@@ -280,6 +282,13 @@ def test_update_employee_and_actions(manager, branch, django_capture_on_commit_c
     with django_capture_on_commit_callbacks(execute=True):
         assert api.post(f"{url}/deactivate/").json()["is_active"] is False
     assert api.post(f"{url}/open-enroll/").status_code == 409
+    assert api.post(f"{url}/close-enroll/").status_code == 409
+
+    activated = api.post(f"{url}/activate/").json()
+    assert (activated["is_active"], activated["is_enrolled"], activated["can_enroll"]) == (True, False, True)
+    employee.user.refresh_from_db()
+    assert employee.user.is_active
+    assert api.post(f"{url}/activate/").json()["code"] == "already_active"
 
 
 def test_manager_cannot_touch_foreign_employee(manager, other_branch):
