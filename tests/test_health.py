@@ -43,3 +43,15 @@ def test_user_username_must_be_normalized_phone():
 
     user.username = "998901234567"
     user.full_clean()
+
+
+def test_configured_cache_backend_dependencies_installed():
+    # Testlar locmem kesh ishlatadi (conftest), shuning uchun haqiqiy sozlamani alohida tekshiramiz:
+    # RedisCache uchun `redis` paketi o'rnatilmagan bo'lsa, login/check-in prod'da 500 beradi.
+    import importlib
+
+    from config import settings as project_settings
+
+    backend = project_settings.CACHES["default"]["BACKEND"]
+    if backend.endswith("RedisCache"):
+        importlib.import_module("redis")
