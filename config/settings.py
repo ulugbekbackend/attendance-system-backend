@@ -134,6 +134,8 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Attendance API",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # So'rov tanasi uchun alohida komponentlar (faqat o'qiladigan maydonlarsiz) — frontend tiplari to'g'ri chiqadi.
+    "COMPONENT_SPLIT_REQUEST": True,
 }
 
 CORS_ALLOWED_ORIGINS = config("CORS_ALLOWED_ORIGINS", default="", cast=Csv())
