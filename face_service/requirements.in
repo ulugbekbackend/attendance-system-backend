@@ -8,3 +8,4 @@ onnxruntime
 numpy
 python-multipart
 Pillow
+pydantic-settings
