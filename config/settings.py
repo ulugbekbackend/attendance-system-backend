@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "organization",
     "faces",
     "attendance",
+    "panel",
 ]
 
 MIDDLEWARE = [

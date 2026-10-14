@@ -1,0 +1,302 @@
+from django.contrib.auth import get_user_model, password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from rest_framework import serializers
+
+from accounts.phone import normalize_phone
+from attendance.models import AttendanceAttempt
+from organization.models import Branch, Employee, Shift, ShiftDay
+
+from .daily import STATUSES
+from .permissions import visible_branches
+
+
+class PanelBranchBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Branch
+        fields = ["id", "name"]
+
+
+class ProfileSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    full_name = serializers.CharField()
+    phone = serializers.CharField()
+    role = serializers.CharField()
+    is_admin = serializers.BooleanField()
+    branches = PanelBranchBriefSerializer(many=True)
+
+
+# --- Bosh sahifa va kunlik jadval ---
+
+
+class DailySummarySerializer(serializers.Serializer):
+    date = serializers.DateField()
+    employees = serializers.IntegerField(help_text="Faol xodimlar")
+    scheduled = serializers.IntegerField(help_text="Bugun ish kuni bo'lganlar")
+    came = serializers.IntegerField()
+    on_time = serializers.IntegerField()
+    late = serializers.IntegerField()
+    absent = serializers.IntegerField()
+    waiting = serializers.IntegerField(help_text="Smena hali tugamagan, kelmagan")
+    day_off = serializers.IntegerField()
+    checked_out = serializers.IntegerField()
+
+
+class PanelEmployeeBriefSerializer(serializers.Serializer):
+    id = serializers.IntegerField(source="pk")
+    full_name = serializers.SerializerMethodField()
+    phone = serializers.CharField(source="user.username")
+    position = serializers.CharField()
+    branch = serializers.CharField(source="branch.name")
+
+    def get_full_name(self, obj) -> str:
+        return obj.user.get_full_name() or obj.user.username
+
+
+class DailyRowSerializer(serializers.Serializer):
+    employee = PanelEmployeeBriefSerializer()
+    status = serializers.ChoiceField(choices=STATUSES)
+    expected_start = serializers.DateTimeField(allow_null=True)
+    expected_end = serializers.DateTimeField(allow_null=True)
+    attendance_id = serializers.IntegerField(source="attendance.pk", allow_null=True, default=None)
+    check_in_at = serializers.DateTimeField(source="attendance.check_in_at", allow_null=True, default=None)
+    late_minutes = serializers.IntegerField(source="attendance.late_minutes", default=0)
+    check_out_at = serializers.DateTimeField(source="attendance.check_out_at", allow_null=True, default=None)
+    check_out_status = serializers.CharField(source="attendance.check_out_status", allow_blank=True, default="")
+    early_leave_minutes = serializers.IntegerField(source="attendance.early_leave_minutes", default=0)
+    worked_minutes = serializers.IntegerField(allow_null=True)
+    has_check_in_photo = serializers.SerializerMethodField()
+
+    def get_has_check_in_photo(self, obj) -> bool:
+        return bool(obj.attendance and obj.attendance.check_in_photo)
+
+
+class DailyQuerySerializer(serializers.Serializer):
+    date = serializers.DateField(required=False)
+    branch = serializers.IntegerField(required=False)
+
+
+# --- Urinishlar ---
+
+
+class AttemptSerializer(serializers.ModelSerializer):
+    employee = PanelEmployeeBriefSerializer()
+    kind_display = serializers.CharField(source="get_kind_display")
+    reason_display = serializers.CharField(source="get_reason_display")
+    distance_m = serializers.SerializerMethodField()
+    has_photo = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AttendanceAttempt
+        fields = [
+            "id",
+            "employee",
+            "kind",
+            "kind_display",
+            "success",
+            "reason",
+            "reason_display",
+            "created_at",
+            "distance_m",
+            "accuracy",
+            "has_photo",
+        ]
+
+    def get_distance_m(self, obj) -> int | None:
+        return None if obj.distance_m is None else round(obj.distance_m)
+
+    def get_has_photo(self, obj) -> bool:
+        return bool(obj.photo)
+
+
+class AttemptQuerySerializer(serializers.Serializer):
+    success = serializers.BooleanField(required=False, default=False)
+    branch = serializers.IntegerField(required=False)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    reason = serializers.ChoiceField(choices=AttendanceAttempt.Reason.choices, required=False)
+
+
+# --- Xodimlar ---
+
+
+class PanelShiftBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Shift
+        fields = ["id", "name"]
+
+
+class PanelEmployeeSerializer(serializers.ModelSerializer):
+    phone = serializers.CharField(source="user.username", read_only=True)
+    first_name = serializers.CharField(source="user.first_name", read_only=True)
+    last_name = serializers.CharField(source="user.last_name", read_only=True)
+    branch = PanelBranchBriefSerializer(read_only=True)
+    shift = PanelShiftBriefSerializer(read_only=True)
+    is_enrolled = serializers.BooleanField(read_only=True)
+    has_consent = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Employee
+        fields = [
+            "id",
+            "phone",
+            "first_name",
+            "last_name",
+            "position",
+            "branch",
+            "shift",
+            "is_active",
+            "can_enroll",
+            "is_enrolled",
+            "has_consent",
+        ]
+
+
+def _scoped_branch_field():
+    return serializers.PrimaryKeyRelatedField(queryset=Branch.objects.all())
+
+
+class EmployeeWriteMixin:
+    def validate_branch(self, branch):
+        user = self.context["request"].user
+        if not visible_branches(user).filter(pk=branch.pk).exists():
+            raise serializers.ValidationError("Bu filialga ruxsatingiz yo'q.")
+        return branch
+
+
+class EmployeeCreateSerializer(EmployeeWriteMixin, serializers.Serializer):
+    phone = serializers.CharField(help_text="Masalan: +998 90 123 45 67")
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    first_name = serializers.CharField(max_length=150)
+    last_name = serializers.CharField(max_length=150)
+    position = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    branch = _scoped_branch_field()
+    shift = serializers.PrimaryKeyRelatedField(queryset=Shift.objects.all())
+    can_enroll = serializers.BooleanField(default=True)
+
+    def validate_phone(self, value):
+        phone = normalize_phone(value)
+        if phone is None:
+            raise serializers.ValidationError("Telefon raqami noto'g'ri.")
+        if get_user_model().objects.filter(username=phone).exists():
+            raise serializers.ValidationError("Bu telefon raqami bilan foydalanuvchi allaqachon mavjud.")
+        return phone
+
+    def validate(self, attrs):
+        candidate = get_user_model()(
+            username=attrs["phone"], first_name=attrs["first_name"], last_name=attrs["last_name"]
+        )
+        try:
+            password_validation.validate_password(attrs["password"], candidate)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError({"password": list(error.messages)}) from error
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        user = get_user_model().objects.create_user(
+            username=validated_data["phone"],
+            password=validated_data["password"],
+            first_name=validated_data["first_name"],
+            last_name=validated_data["last_name"],
+            role="employee",
+        )
+        return Employee.objects.create(
+            user=user,
+            branch=validated_data["branch"],
+            shift=validated_data["shift"],
+            position=validated_data["position"],
+            can_enroll=validated_data["can_enroll"],
+        )
+
+
+class EmployeeUpdateSerializer(EmployeeWriteMixin, serializers.Serializer):
+    first_name = serializers.CharField(max_length=150, required=False)
+    last_name = serializers.CharField(max_length=150, required=False)
+    position = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    branch = _scoped_branch_field()
+    shift = serializers.PrimaryKeyRelatedField(queryset=Shift.objects.all(), required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["branch"].required = False
+
+    @transaction.atomic
+    def update(self, employee, validated_data):
+        user = employee.user
+        for field in ("first_name", "last_name"):
+            if field in validated_data:
+                setattr(user, field, validated_data[field])
+        user.save(update_fields=["first_name", "last_name"])
+        for field in ("position", "branch", "shift"):
+            if field in validated_data:
+                setattr(employee, field, validated_data[field])
+        employee.save()
+        return employee
+
+
+class SetPasswordSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_password(self, value):
+        try:
+            password_validation.validate_password(value, self.context["employee"].user)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(list(error.messages)) from error
+        return value
+
+
+# --- Filiallar va smenalar ---
+
+
+class PanelBranchSerializer(serializers.ModelSerializer):
+    employee_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Branch
+        fields = ["id", "name", "address", "lat", "lng", "radius_m", "is_active", "employee_count"]
+
+
+class PanelShiftDaySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShiftDay
+        fields = ["weekday", "start_time", "end_time"]
+
+    def validate(self, attrs):
+        if attrs["end_time"] <= attrs["start_time"]:
+            raise serializers.ValidationError("Tugash vaqti boshlanishdan keyin bo'lishi kerak.")
+        return attrs
+
+
+class PanelShiftSerializer(serializers.ModelSerializer):
+    days = PanelShiftDaySerializer(many=True)
+    employee_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Shift
+        fields = ["id", "name", "grace_minutes", "days", "employee_count"]
+
+    def validate_days(self, days):
+        weekdays = [d["weekday"] for d in days]
+        if len(weekdays) != len(set(weekdays)):
+            raise serializers.ValidationError("Har hafta kuni bir marta bo'lishi kerak.")
+        return days
+
+    @transaction.atomic
+    def create(self, validated_data):
+        days = validated_data.pop("days")
+        shift = Shift.objects.create(**validated_data)
+        ShiftDay.objects.bulk_create(ShiftDay(shift=shift, **day) for day in days)
+        return shift
+
+    @transaction.atomic
+    def update(self, shift, validated_data):
+        days = validated_data.pop("days", None)
+        for field, value in validated_data.items():
+            setattr(shift, field, value)
+        shift.save()
+        if days is not None:
+            # Kunlar to'liq almashtiriladi (yozuvi yo'q kun — dam olish).
+            shift.days.all().delete()
+            ShiftDay.objects.bulk_create(ShiftDay(shift=shift, **day) for day in days)
+        return shift

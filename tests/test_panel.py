@@ -1,0 +1,325 @@
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
+
+import pytest
+import time_machine
+from rest_framework.test import APIClient
+
+from attendance.models import Attendance, AttendanceAttempt
+from faces.models import FaceTemplate
+from organization.models import Employee, Shift
+
+from .factories import BranchFactory, EmployeeFactory, ShiftFactory, UserFactory
+
+pytestmark = pytest.mark.django_db
+TZ = ZoneInfo("Asia/Tashkent")
+MONDAY = date(2026, 10, 12)
+SUNDAY = date(2026, 10, 18)
+BASE = "/api/v1/manage"
+
+
+def at(day, hour, minute=0):
+    return datetime.combine(day, time(hour, minute), TZ)
+
+
+@pytest.fixture
+def branch():
+    return BranchFactory(name="Bosh ofis")
+
+
+@pytest.fixture
+def other_branch():
+    return BranchFactory(name="Chilonzor")
+
+
+@pytest.fixture
+def manager(branch):
+    user = UserFactory(role="manager")
+    branch.managers.add(user)
+    return user
+
+
+@pytest.fixture
+def admin():
+    return UserFactory(role="admin")
+
+
+def client_for(user):
+    api = APIClient()
+    api.force_authenticate(user)
+    return api
+
+
+def checked_in(employee, day, hour=9, minute=0, late=0, out=None):
+    return Attendance.objects.create(
+        employee=employee,
+        date=day,
+        expected_start=at(day, 9),
+        expected_end=at(day, 18),
+        check_in_at=at(day, hour, minute),
+        check_in_status="late" if late else "on_time",
+        late_minutes=late,
+        check_out_at=at(day, *out) if out else None,
+    )
+
+
+# --- Kirish huquqi ---
+
+
+def test_employee_and_anonymous_cannot_use_panel():
+    assert APIClient().get(f"{BASE}/profile/").status_code == 401
+    response = client_for(EmployeeFactory().user).get(f"{BASE}/profile/")
+    assert response.status_code == 403
+
+
+def test_profile_shows_role_and_branches(manager, admin, branch, other_branch):
+    body = client_for(manager).get(f"{BASE}/profile/").json()
+    assert (body["role"], body["is_admin"]) == ("manager", False)
+    assert [b["name"] for b in body["branches"]] == ["Bosh ofis"]
+
+    body = client_for(admin).get(f"{BASE}/profile/").json()
+    assert body["is_admin"] is True
+    assert {b["name"] for b in body["branches"]} == {"Bosh ofis", "Chilonzor"}
+
+
+# --- Kunlik jadval va bosh sahifa ---
+
+
+def test_daily_statuses_and_dashboard(manager, branch, other_branch):
+    on_time = EmployeeFactory(branch=branch)
+    late = EmployeeFactory(branch=branch)
+    missing = EmployeeFactory(branch=branch)
+    EmployeeFactory(branch=branch, is_active=False)
+    EmployeeFactory(branch=other_branch)  # boshqa filial — menejerga ko'rinmaydi
+    checked_in(on_time, MONDAY, 8, 55, out=(18, 5))
+    checked_in(late, MONDAY, 9, 25, late=25)
+    api = client_for(manager)
+
+    with time_machine.travel(at(MONDAY, 12), tick=False):
+        rows = api.get(f"{BASE}/attendance/daily/").json()
+        noon = api.get(f"{BASE}/dashboard/").json()
+    with time_machine.travel(at(MONDAY, 19), tick=False):
+        evening = api.get(f"{BASE}/dashboard/").json()
+
+    statuses = {r["employee"]["id"]: r["status"] for r in rows}
+    assert statuses == {on_time.pk: "present", late.pk: "late", missing.pk: "waiting"}
+    assert rows[0]["status"] == "late"  # muammolilar yuqorida
+    late_row = next(r for r in rows if r["status"] == "late")
+    assert late_row["late_minutes"] == 25
+    assert next(r for r in rows if r["status"] == "present")["worked_minutes"] == 9 * 60 + 10
+    assert noon == {
+        "date": "2026-10-12",
+        "employees": 3,
+        "scheduled": 3,
+        "came": 2,
+        "on_time": 1,
+        "late": 1,
+        "absent": 0,
+        "waiting": 1,
+        "day_off": 0,
+        "checked_out": 1,
+    }
+    assert (evening["absent"], evening["waiting"]) == (1, 0)
+
+
+def test_daily_day_off_and_date_param(manager, branch):
+    EmployeeFactory(branch=branch)
+
+    rows = client_for(manager).get(f"{BASE}/attendance/daily/?date={SUNDAY}").json()
+
+    assert [r["status"] for r in rows] == ["day_off"]
+
+
+def test_daily_branch_filter_for_admin(admin, branch, other_branch):
+    EmployeeFactory(branch=branch)
+    EmployeeFactory(branch=other_branch)
+    api = client_for(admin)
+
+    assert len(api.get(f"{BASE}/attendance/daily/?date={MONDAY}").json()) == 2
+    assert len(api.get(f"{BASE}/attendance/daily/?date={MONDAY}&branch={branch.pk}").json()) == 1
+
+
+# --- Urinishlar ---
+
+
+def test_attempts_failed_and_scoped(manager, branch, other_branch):
+    mine = EmployeeFactory(branch=branch)
+    foreign = EmployeeFactory(branch=other_branch)
+    with time_machine.travel(at(MONDAY, 9), tick=False):
+        AttendanceAttempt.objects.create(
+            employee=mine, kind="check_in", success=False, reason="face_mismatch", distance_m=12.6
+        )
+        AttendanceAttempt.objects.create(employee=mine, kind="check_in", success=True, reason="ok")
+        AttendanceAttempt.objects.create(employee=foreign, kind="check_in", success=False, reason="out_of_range")
+
+    with time_machine.travel(at(MONDAY, 12), tick=False):
+        body = client_for(manager).get(f"{BASE}/attempts/").json()
+
+    assert body["count"] == 1
+    attempt = body["results"][0]
+    assert (attempt["reason"], attempt["reason_display"], attempt["distance_m"]) == (
+        "face_mismatch",
+        "Yuz mos kelmadi",
+        13,
+    )
+    assert attempt["has_photo"] is False
+
+
+# --- Xodimlar ---
+
+
+def test_employee_list_scoped_with_search(manager, branch, other_branch):
+    EmployeeFactory(branch=branch, user=UserFactory(first_name="Ali", last_name="Valiyev"))
+    EmployeeFactory(branch=branch, user=UserFactory(first_name="Vali", last_name="Aliyev"))
+    EmployeeFactory(branch=other_branch, user=UserFactory(first_name="Ali", last_name="Begona"))
+    api = client_for(manager)
+
+    assert api.get(f"{BASE}/employees/").json()["count"] == 2
+    found = api.get(f"{BASE}/employees/?search=valiyev").json()["results"]
+    assert [e["last_name"] for e in found] == ["Valiyev"]
+    assert found[0]["is_enrolled"] is False
+
+
+def test_create_employee(manager, branch):
+    shift = ShiftFactory()
+
+    response = client_for(manager).post(
+        f"{BASE}/employees/",
+        {
+            "phone": "+998 90 555-44-33",
+            "password": "Kuchli-parol-2026",
+            "first_name": "Ali",
+            "last_name": "Valiyev",
+            "position": "Kassir",
+            "branch": branch.pk,
+            "shift": shift.pk,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201, response.json()
+    body = response.json()
+    assert (body["phone"], body["branch"]["name"], body["can_enroll"]) == ("998905554433", "Bosh ofis", True)
+    employee = Employee.objects.get(pk=body["id"])
+    assert employee.user.check_password("Kuchli-parol-2026")
+    assert employee.user.role == "employee" and employee.user.is_staff is False
+
+
+def test_manager_cannot_create_in_foreign_branch(manager, other_branch):
+    response = client_for(manager).post(
+        f"{BASE}/employees/",
+        {
+            "phone": "905554433",
+            "password": "Kuchli-parol-2026",
+            "first_name": "A",
+            "last_name": "B",
+            "branch": other_branch.pk,
+            "shift": ShiftFactory().pk,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    assert "branch" in response.json()["details"]
+
+
+def test_create_employee_validation(manager, branch):
+    shift = ShiftFactory()
+    UserFactory(username="998905554433")
+    api = client_for(manager)
+
+    duplicate = api.post(
+        f"{BASE}/employees/",
+        {
+            "phone": "905554433",
+            "password": "Kuchli-parol-2026",
+            "first_name": "A",
+            "last_name": "B",
+            "branch": branch.pk,
+            "shift": shift.pk,
+        },
+        format="json",
+    )
+    weak = api.post(
+        f"{BASE}/employees/",
+        {
+            "phone": "905554400",
+            "password": "123",
+            "first_name": "A",
+            "last_name": "B",
+            "branch": branch.pk,
+            "shift": shift.pk,
+        },
+        format="json",
+    )
+
+    assert "phone" in duplicate.json()["details"]
+    assert "password" in weak.json()["details"]
+
+
+def test_update_employee_and_actions(manager, branch, django_capture_on_commit_callbacks):
+    employee = EmployeeFactory(branch=branch, can_enroll=False)
+    FaceTemplate.objects.create(employee=employee, embedding=[0.1] * 512, model_name="buffalo_l", det_score=0.9)
+    new_shift = ShiftFactory(name="Yangi smena")
+    api = client_for(manager)
+    url = f"{BASE}/employees/{employee.pk}"
+
+    patched = api.patch(f"{url}/", {"first_name": "Yangi", "shift": new_shift.pk}, format="json").json()
+    assert (patched["first_name"], patched["shift"]["name"]) == ("Yangi", "Yangi smena")
+
+    assert api.post(f"{url}/open-enroll/").json()["can_enroll"] is True
+    with django_capture_on_commit_callbacks(execute=True):
+        reset = api.post(f"{url}/reset-face/").json()
+    assert (reset["is_enrolled"], reset["can_enroll"]) == (False, True)
+
+    assert api.post(f"{url}/set-password/", {"password": "123"}, format="json").status_code == 400
+    assert api.post(f"{url}/set-password/", {"password": "Yangi-parol-2026"}, format="json").status_code == 204
+    employee.user.refresh_from_db()
+    assert employee.user.check_password("Yangi-parol-2026")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert api.post(f"{url}/deactivate/").json()["is_active"] is False
+    assert api.post(f"{url}/open-enroll/").status_code == 409
+
+
+def test_manager_cannot_touch_foreign_employee(manager, other_branch):
+    foreign = EmployeeFactory(branch=other_branch)
+
+    assert client_for(manager).post(f"{BASE}/employees/{foreign.pk}/deactivate/").status_code == 404
+
+
+# --- Filiallar va smenalar ---
+
+
+def test_branches_read_for_manager_write_for_admin(manager, admin, branch, other_branch):
+    EmployeeFactory(branch=branch)
+    body = client_for(manager).get(f"{BASE}/branches/").json()
+    assert [(b["name"], b["employee_count"]) for b in body] == [("Bosh ofis", 1)]
+
+    payload = {"name": "Yunusobod", "address": "", "lat": 41.36, "lng": 69.28, "radius_m": 150}
+    assert client_for(manager).post(f"{BASE}/branches/", payload, format="json").status_code == 403
+    created = client_for(admin).post(f"{BASE}/branches/", payload, format="json")
+    assert created.status_code == 201
+    patched = client_for(admin).patch(f"{BASE}/branches/{created.json()['id']}/", {"radius_m": 80}, format="json")
+    assert patched.json()["radius_m"] == 80
+
+
+def test_shift_create_update_and_validation(manager, admin):
+    api = client_for(admin)
+    days = [{"weekday": d, "start_time": "09:00", "end_time": "18:00"} for d in range(5)]
+
+    created = api.post(f"{BASE}/shifts/", {"name": "Test", "grace_minutes": 5, "days": days}, format="json")
+    assert created.status_code == 201, created.json()
+    shift_id = created.json()["id"]
+    assert len(created.json()["days"]) == 5
+
+    saturday = [{"weekday": 5, "start_time": "09:00", "end_time": "15:00"}]
+    updated = api.patch(f"{BASE}/shifts/{shift_id}/", {"days": saturday}, format="json").json()
+    assert [(d["weekday"], d["end_time"]) for d in updated["days"]] == [(5, "15:00:00")]
+
+    bad_time = [{"weekday": 0, "start_time": "18:00", "end_time": "09:00"}]
+    duplicate = [days[0], days[0]]
+    assert api.post(f"{BASE}/shifts/", {"name": "X", "days": bad_time}, format="json").status_code == 400
+    assert api.post(f"{BASE}/shifts/", {"name": "Y", "days": duplicate}, format="json").status_code == 400
+    assert client_for(manager).post(f"{BASE}/shifts/", {"name": "Z", "days": []}, format="json").status_code == 403
+    assert Shift.objects.filter(name="Test").exists()
