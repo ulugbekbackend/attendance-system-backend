@@ -20,7 +20,7 @@ from config.throttles import AttendanceThrottle
 from faces.models import FaceTemplate
 
 from .models import Attendance, AttendanceAttempt
-from .nonce import NONCE_TTL_SECONDS, issue_nonce
+from .nonce import NONCE_TTL_SECONDS, issue_challenge
 from .serializers import (
     AttendanceSerializer,
     CheckInputSerializer,
@@ -43,13 +43,14 @@ def result_response(result) -> Response:
 
 
 class ChallengeView(APIView):
-    """Check-in / check-out'dan oldin: bir martalik nonce (60 s)."""
+    """Check-in / check-out'dan oldin: bir martalik nonce va tasodifiy harakat."""
 
     permission_classes = [IsEmployee]
 
     @extend_schema(request=None, responses=NonceSerializer)
     def post(self, request):
-        return Response({"nonce": issue_nonce(request.user.employee), "expires_in": NONCE_TTL_SECONDS})
+        challenge = issue_challenge(request.user.employee)
+        return Response({"nonce": challenge.nonce, "challenge": challenge.action, "expires_in": NONCE_TTL_SECONDS})
 
 
 class _CheckView(APIView):
@@ -66,6 +67,7 @@ class _CheckView(APIView):
             photo=serializer.validated_data["photo"].read(),
             location=serializer.to_location(),
             nonce=serializer.validated_data["nonce"],
+            challenge=serializer.validated_data["challenge"],
         )
         return result_response(type(self).perform(request.user.employee, submission))
 

@@ -6,7 +6,7 @@ import time_machine
 from django.db.models import QuerySet
 
 from attendance.models import Attendance, AttendanceAttempt
-from attendance.nonce import issue_nonce
+from attendance.nonce import issue_challenge
 from attendance.services import Location, Submission, perform_check_in, perform_check_out
 from faces.models import FaceTemplate
 
@@ -39,10 +39,11 @@ def employee(face_service):
     return employee
 
 
-def submit(employee, photo=PERSON_A, location=OFFICE, nonce="auto"):
+def submit(employee, photo=PERSON_A, location=OFFICE, nonce="auto", challenge=None):
     if nonce == "auto":
-        nonce = issue_nonce(employee)
-    return Submission(photo=photo, location=location, nonce=nonce)
+        issued = issue_challenge(employee)
+        nonce, challenge = issued.nonce, challenge or issued.action
+    return Submission(photo=photo, location=location, nonce=nonce, challenge=challenge)
 
 
 def check_in(employee, moment, **kwargs):
@@ -281,9 +282,9 @@ def test_missing_nonce(employee):
 
 def test_nonce_cannot_be_reused(employee):
     with time_machine.travel(at(MONDAY, 9), tick=False):
-        nonce = issue_nonce(employee)
-        first = perform_check_in(employee, submit(employee, nonce=nonce))
-    second = check_out(employee, at(MONDAY, 18), nonce=nonce)
+        issued = issue_challenge(employee)
+        first = perform_check_in(employee, submit(employee, nonce=issued.nonce, challenge=issued.action))
+    second = check_out(employee, at(MONDAY, 18), nonce=issued.nonce, challenge=issued.action)
 
     assert first.success
     assert second.reason == "invalid_nonce"
@@ -292,7 +293,9 @@ def test_nonce_cannot_be_reused(employee):
 def test_nonce_of_other_employee_is_invalid(employee):
     other = EmployeeFactory()
 
-    assert check_in(employee, at(MONDAY, 9), nonce=issue_nonce(other)).reason == "invalid_nonce"
+    issued = issue_challenge(other)
+
+    assert check_in(employee, at(MONDAY, 9), nonce=issued.nonce, challenge=issued.action).reason == "invalid_nonce"
 
 
 def test_nonce_checked_before_face_service(employee, face_service):
@@ -301,13 +304,38 @@ def test_nonce_checked_before_face_service(employee, face_service):
     assert face_service.calls == 0
 
 
-def test_nonce_expires_after_60_seconds(employee):
+def test_nonce_expires_after_90_seconds(employee):
     with time_machine.travel(at(MONDAY, 9), tick=False):
-        nonce = issue_nonce(employee)
-    with time_machine.travel(at(MONDAY, 9) + timedelta(seconds=61), tick=False):
-        result = perform_check_in(employee, submit(employee, nonce=nonce))
+        issued = issue_challenge(employee)
+    with time_machine.travel(at(MONDAY, 9) + timedelta(seconds=91), tick=False):
+        result = perform_check_in(employee, submit(employee, nonce=issued.nonce, challenge=issued.action))
 
     assert result.reason == "invalid_nonce"
+
+
+# --- Tasodifiy harakat (liveness challenge) ---
+
+
+def test_challenge_is_random_action():
+    from attendance.nonce import CHALLENGES
+
+    employee = EmployeeFactory()
+    actions = {issue_challenge(employee).action for _ in range(60)}
+
+    assert actions == set(CHALLENGES)
+
+
+@pytest.mark.parametrize("wrong", ["turn_left", None, ""])
+def test_wrong_or_missing_challenge_is_rejected(employee, wrong):
+    with time_machine.travel(at(MONDAY, 9), tick=False):
+        issued = issue_challenge(employee)
+        action = wrong if wrong != "turn_left" else ("turn_right" if issued.action == "turn_left" else "turn_left")
+        result = perform_check_in(employee, submit(employee, nonce=issued.nonce, challenge=action))
+        # Nonce ishlatildi — to'g'ri harakat bilan ham qayta yuborib bo'lmaydi.
+        again = perform_check_in(employee, submit(employee, nonce=issued.nonce, challenge=issued.action))
+
+    assert result.reason == "invalid_nonce"
+    assert again.reason == "invalid_nonce"
 
 
 # --- Urinishlar logi ---

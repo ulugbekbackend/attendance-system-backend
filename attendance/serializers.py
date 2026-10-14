@@ -2,6 +2,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from .models import Attendance
+from .nonce import CHALLENGES
 from .services import Location
 
 
@@ -28,6 +29,7 @@ class CheckInputSerializer(LocationInputSerializer):
 
     photo = serializers.ImageField(validators=[validate_photo_size])
     nonce = serializers.CharField(max_length=100)
+    challenge = serializers.ChoiceField(choices=CHALLENGES, help_text="challenge/ javobidagi harakat (bajarilgan).")
 
 
 class EnrollInputSerializer(LocationInputSerializer):
@@ -38,6 +40,7 @@ class EnrollInputSerializer(LocationInputSerializer):
 
 class NonceSerializer(serializers.Serializer):
     nonce = serializers.CharField()
+    challenge = serializers.ChoiceField(choices=CHALLENGES, help_text="Kamerada bajarilishi kerak bo'lgan harakat.")
     expires_in = serializers.IntegerField(help_text="Soniya.")
 
 

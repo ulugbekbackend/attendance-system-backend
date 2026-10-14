@@ -36,6 +36,7 @@ class Submission:
     photo: bytes
     location: Location
     nonce: str | None
+    challenge: str | None = None  # telefonda bajarilgan harakat (server bergani bilan solishtiriladi)
 
 
 # --- Tekshiruvlar ---
@@ -83,7 +84,7 @@ def verify_face(employee, photo: bytes, ctx: dict | None = None) -> float:
 
 
 def _verify_submission(employee, submission: Submission, ctx: dict) -> tuple[float, float]:
-    if not consume_nonce(employee, submission.nonce):
+    if not consume_nonce(employee, submission.nonce, submission.challenge):
         raise Rejected("invalid_nonce")
     distance = verify_location(employee, submission.location, ctx)
     score = verify_face(employee, submission.photo, ctx)

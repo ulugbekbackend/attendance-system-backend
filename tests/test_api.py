@@ -50,8 +50,14 @@ def auth(api, employee):
 
 
 def check(api, action, data=None, image=PERSON_A):
-    nonce = api.post("/api/v1/attendance/challenge/").json()["nonce"]
-    payload = {**OFFICE, "nonce": nonce, "photo": photo(image), **(data or {})}
+    issued = api.post("/api/v1/attendance/challenge/").json()
+    payload = {
+        **OFFICE,
+        "nonce": issued["nonce"],
+        "challenge": issued["challenge"],
+        "photo": photo(image),
+        **(data or {}),
+    }
     return api.post(f"/api/v1/attendance/{action}/", payload, format="multipart")
 
 
@@ -328,3 +334,22 @@ def test_photo_x_accel_in_production(api, employee, attempt_with_photo, settings
 
     assert response["X-Accel-Redirect"] == "/protected-media/" + attempt_with_photo.photo.name
     assert response.content == b""
+
+
+def test_challenge_endpoint_returns_action(auth, employee):
+    body = auth.post("/api/v1/attendance/challenge/").json()
+
+    assert body["challenge"] in {"blink", "turn_left", "turn_right"}
+    assert body["expires_in"] == 90
+    assert len(body["nonce"]) > 20
+
+
+def test_check_in_requires_challenge(auth, employee):
+    issued = auth.post("/api/v1/attendance/challenge/").json()
+
+    response = auth.post(
+        "/api/v1/attendance/check-in/", {**OFFICE, "nonce": issued["nonce"], "photo": photo()}, format="multipart"
+    )
+
+    assert response.status_code == 400
+    assert "challenge" in response.json()["details"]
