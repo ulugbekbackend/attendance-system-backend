@@ -323,3 +323,42 @@ def test_shift_create_update_and_validation(manager, admin):
     assert api.post(f"{BASE}/shifts/", {"name": "Y", "days": duplicate}, format="json").status_code == 400
     assert client_for(manager).post(f"{BASE}/shifts/", {"name": "Z", "days": []}, format="json").status_code == 403
     assert Shift.objects.filter(name="Test").exists()
+
+
+@pytest.mark.parametrize(
+    ("password", "missing"),
+    [
+        ("kuchsizparol1", "katta harf"),
+        ("KUCHSIZPAROL1", "kichik harf"),
+        ("KuchsizParol", "raqam"),
+    ],
+)
+def test_password_complexity_required(manager, branch, password, missing):
+    response = client_for(manager).post(
+        f"{BASE}/employees/",
+        {
+            "phone": "905550000",
+            "password": password,
+            "first_name": "A",
+            "last_name": "B",
+            "branch": branch.pk,
+            "shift": ShiftFactory().pk,
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400
+    messages = " ".join(response.json()["details"]["password"])
+    assert missing in messages
+
+
+def test_set_password_complexity(manager, branch):
+    employee = EmployeeFactory(branch=branch)
+    url = f"{BASE}/employees/{employee.pk}/set-password/"
+    api = client_for(manager)
+
+    weak = api.post(url, {"password": "faqatkichik1"}, format="json")
+    strong = api.post(url, {"password": "Yaxshi-Parol7"}, format="json")
+
+    assert weak.status_code == 400
+    assert strong.status_code == 204

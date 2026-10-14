@@ -91,6 +91,8 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    # Kichik + katta harf + raqam (panel va Django admin'da parol berishda tekshiriladi).
+    {"NAME": "accounts.validators.PasswordComplexityValidator"},
 ]
 
 LANGUAGE_CODE = "uz"
