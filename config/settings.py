@@ -114,10 +114,11 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    # Hozircha hamma blok ko'pi bilan 60 s (qaror 2026-10-14; keyin qayta ko'riladi).
     "DEFAULT_THROTTLE_RATES": {
         "login": "5/min",
         "attendance": "5/min",
-        "enroll": "3/hour",
+        "enroll": "3/min",
     },
 }
 
