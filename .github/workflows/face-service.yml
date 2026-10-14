@@ -1,0 +1,25 @@
+name: face_service
+
+# Faqat face_service o'zgarganda — Actions daqiqalarini tejash uchun (private repo).
+on:
+  pull_request:
+    branches: [main]
+    paths: ["face_service/**", ".github/workflows/face-service.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: face-service-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Model yuklanmaydi: `test` bosqichida insightface mock qilinadi.
+      - name: Build test image
+        run: docker build --target test -t face-service-test face_service
+
+      - name: Pytest
+        run: docker run --rm face-service-test

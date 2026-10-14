@@ -1,0 +1,3 @@
+# Faqat test bosqichi (Dockerfile `test` target) uchun.
+pytest
+httpx2

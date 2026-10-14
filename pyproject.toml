@@ -6,6 +6,10 @@ extend-exclude = ["venv", "*/migrations/*"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "DJ"]
 
+[tool.ruff.lint.isort]
+# face_service ichidagi `app` ham loyiha kodi.
+known-first-party = ["accounts", "attendance", "config", "faces", "organization", "tests", "app"]
+
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py", "tests.py"]
