@@ -173,3 +173,11 @@ def test_upload_paths_do_not_reveal_employee():
 
     assert template.photo.name.startswith("faces/")
     assert employee.user.username not in template.photo.name
+
+
+def test_createsuperuser_gets_admin_role():
+    from django.contrib.auth import get_user_model
+
+    user = get_user_model().objects.create_superuser("998900000001", password="Kuchli-parol-2026")
+
+    assert user.role == "admin"

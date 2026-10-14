@@ -1,4 +1,5 @@
 from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import UserManager as BaseUserManager
 from django.core.validators import RegexValidator
 from django.db import models
 
@@ -6,6 +7,13 @@ phone_validator = RegexValidator(
     regex=r"^998\d{9}$",
     message="Telefon raqami 998XXXXXXXXX formatida bo'lishi kerak (faqat raqamlar).",
 )
+
+
+class UserManager(BaseUserManager):
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        # `createsuperuser` bilan yaratilgan hisob — admin roli bilan (default "employee" emas).
+        extra_fields.setdefault("role", User.Role.ADMIN)
+        return super().create_superuser(username, email, password, **extra_fields)
 
 
 class User(AbstractUser):
@@ -24,6 +32,8 @@ class User(AbstractUser):
         error_messages={"unique": "Bu telefon raqami bilan foydalanuvchi allaqachon mavjud."},
     )
     role = models.CharField("rol", max_length=16, choices=Role.choices, default=Role.EMPLOYEE)
+
+    objects = UserManager()
 
     class Meta:
         verbose_name = "foydalanuvchi"
