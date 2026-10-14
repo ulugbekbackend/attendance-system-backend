@@ -111,6 +111,12 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "config.exceptions.api_exception_handler",
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "5/min",
+        "attendance": "5/min",
+        "enroll": "3/hour",
+    },
 }
 
 SIMPLE_JWT = {
@@ -138,3 +144,7 @@ CHECK_OUT_LATE_MINUTES = config("CHECK_OUT_LATE_MINUTES", default=240, cast=int)
 ENROLL_MIN_SIMILARITY = config("ENROLL_MIN_SIMILARITY", default=0.6, cast=float)
 ENROLL_MIN_DET_SCORE = config("ENROLL_MIN_DET_SCORE", default=0.7, cast=float)
 ATTENDANCE_PHOTO_RETENTION_DAYS = config("ATTENDANCE_PHOTO_RETENTION_DAYS", default=30, cast=int)
+# Prod: rasmlar Nginx `internal` location orqali (X-Accel-Redirect); dev: Django o'zi beradi.
+PROTECTED_MEDIA_X_ACCEL = config("PROTECTED_MEDIA_X_ACCEL", default=False, cast=bool)
+PROTECTED_MEDIA_PREFIX = "/protected-media/"
+MAX_PHOTO_UPLOAD_MB = 5
