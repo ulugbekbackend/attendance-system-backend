@@ -1,0 +1,90 @@
+# Server (pilot) uchun. Lokal — docker-compose.yml.
+# Ishga tushirish: docker compose -f docker-compose.prod.yml up -d --build
+# Tashqariga faqat backend ochiladi (127.0.0.1:8009) — host'dagi Nginx shu portga proxy qiladi.
+name: attendance-system
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: attendance-system-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - attendance-system-pg-data:/var/lib/postgresql/data
+    # ports YO'Q — faqat docker ichki tarmog'ida
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: attendance-system-redis
+    restart: unless-stopped
+    # ports YO'Q — faqat docker ichki tarmog'ida
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: .
+    image: attendance-system-backend:latest
+    container_name: attendance-system-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DJANGO_DEBUG: "False"
+      DB_HOST: db
+      DB_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      FACE_SERVICE_URL: http://face_service:8001
+      PROTECTED_MEDIA_X_ACCEL: "True"
+    command: >
+      sh -c "python manage.py migrate --noinput
+      && python manage.py collectstatic --noinput
+      && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000
+      --workers ${GUNICORN_WORKERS:-3} --timeout 60 --access-logfile -"
+    # Host'dagi Nginx faqat shu portga ulanadi (internetga to'g'ridan-to'g'ri ochiq emas).
+    # 8002, 8005, 8006 — boshqa loyihalar; 8007, 8008 — ishtop uchun band.
+    ports:
+      - "127.0.0.1:8009:8000"
+    volumes:
+      # Host Nginx: /static/ — ochiq; media — faqat `internal;` location (X-Accel-Redirect).
+      # Host papkalari uid 1000 (appuser) ga tegishli bo'lishi kerak.
+      - ./media:/app/media
+      - ./staticfiles:/app/staticfiles
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      face_service:
+        condition: service_started
+
+  face_service:
+    build:
+      context: ./face_service
+      target: runtime
+      args:
+        FACE_MODEL_NAME: ${FACE_MODEL_NAME:-buffalo_l}
+    image: attendance-system-face-service:latest
+    container_name: attendance-system-face-service
+    restart: unless-stopped
+    environment:
+      FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN}
+      # Har worker modelni alohida yuklaydi (~0.5–1 GB RAM) — server RAM'iga qarab.
+      FACE_SERVICE_WORKERS: ${FACE_SERVICE_WORKERS:-3}
+      OMP_NUM_THREADS: "2"
+    # ports YO'Q — faqat docker ichki tarmog'ida (backend -> http://face_service:8001)
+    expose:
+      - "8001"
+
+volumes:
+  attendance-system-pg-data:
+    name: attendance-system-pg-data
