@@ -49,6 +49,27 @@ python manage.py runserver
 
 `.env` da lokal uchun: `DB_HOST=localhost`, `DB_PORT=5433`, `REDIS_URL=redis://localhost:6380/0`.
 
+## API (`/api/v1/`)
+
+To'liq sxema: `/api/v1/docs/` (Swagger). Xatolar yagona formatda: `{"code": "...", "message": "o'zbekcha matn", "details": {...}}`.
+
+| Metod | Yo'l | Kim | Tavsif |
+|---|---|---|---|
+| POST | `auth/login/` | hamma | telefon + parol → `access`, `refresh` |
+| POST | `auth/refresh/` | hamma | token yangilash (eski refresh bekor bo'ladi) |
+| POST | `auth/logout/` | kirgan | refresh tokenni bekor qilish |
+| GET | `me/` | xodim | profil, filial, smena, bugungi ish vaqti, server vaqti |
+| GET | `consent/` | kirgan | faol rozilik matni |
+| POST / DELETE | `me/consent/` | xodim | rozilik berish / qaytarib olish |
+| POST | `faces/enroll/` | xodim | 3–5 rasm + lokatsiya (faqat filial hududida) |
+| POST | `attendance/challenge/` | xodim | bir martalik kod (60 s) |
+| POST | `attendance/check-in/`, `check-out/` | xodim | rasm + lokatsiya + kod; vaqt faqat server'da olinadi |
+| GET | `attendance/today/`, `history/` | xodim | bugungi yozuv, o'z tarixi |
+| GET | `photos/<tur>/<id>/` | admin, filial menejeri | himoyalangan rasm |
+
+Login va parolni menejer beradi (Django admin). Boshlang'ich smenalar: `python manage.py seed_shifts`.
+Eski rasmlarni o'chirish: `python manage.py purge_old_photos` (kunlik cron).
+
 ## Testlar va lint
 
 ```bash
@@ -69,7 +90,7 @@ Testlar Postgres + pgvector talab qiladi (`docker compose up db`).
 Butun tizim bo'yicha (backend, web panel, mobil ilova):
 
 - ✅ **Poydevor** — Django API skeleti, yuz servisi, Docker, CI
-- 🟡 **MVP** — ✅ ma'lumotlar modeli va admin · ⬜ yuzni tanish servisi · ⬜ check-in / check-out API · ⬜ mobil ilova · ⬜ bitta filialda pilot
+- 🟡 **MVP** — ✅ ma'lumotlar modeli va admin · ✅ yuzni tanish servisi · ✅ check-in / check-out API · ⬜ mobil ilova · ⬜ bitta filialda pilot
 - ⬜ **Ishonchlilik** — rasm bilan aldashdan himoya (liveness), yuk testi, xatolarni kuzatish
 - ⬜ **Boshqaruv paneli** — HR va rahbarlar uchun web panel
 - ⬜ **Avtomatlashtirish** — kelmaganlarni avtomatik belgilash, oylik Excel tabel, Telegram xabarlari
