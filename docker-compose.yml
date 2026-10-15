@@ -4,12 +4,13 @@ name: attendance-system
 services:
   db:
     image: pgvector/pgvector:pg16
+    container_name: attendance-system-db
     environment:
       POSTGRES_DB: ${DB_NAME}
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - attendance-system-pg-data:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:5433:5432"   # 5432 lokal PostgreSQL bilan to'qnashmasligi uchun
     healthcheck:
@@ -20,6 +21,7 @@ services:
 
   redis:
     image: redis:7
+    container_name: attendance-system-redis
     ports:
       - "127.0.0.1:6380:6379"   # 6379 lokal Redis/Memurai bilan to'qnashmasligi uchun
     healthcheck:
@@ -30,6 +32,8 @@ services:
 
   backend:
     build: .
+    image: attendance-system-backend:latest
+    container_name: attendance-system-backend
     env_file: .env
     environment:
       DB_HOST: db
@@ -40,7 +44,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       # Davomat va yuz rasmlari — konteyner qayta yaratilganda o'chmasligi uchun.
-      - media:/app/media
+      - attendance-system-media:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -55,6 +59,8 @@ services:
       target: runtime
       args:
         FACE_MODEL_NAME: ${FACE_MODEL_NAME:-buffalo_l}
+    image: attendance-system-face-service:latest
+    container_name: attendance-system-face-service
     environment:
       FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN}
       FACE_SERVICE_WORKERS: ${FACE_SERVICE_WORKERS:-3}
@@ -64,5 +70,11 @@ services:
       - "8001"
 
 volumes:
-  pgdata:
-  media:
+  attendance-system-pg-data:
+    name: attendance-system-pg-data
+  attendance-system-media:
+    name: attendance-system-media
+
+networks:
+  default:
+    name: attendance-system-network

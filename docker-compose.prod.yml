@@ -88,3 +88,7 @@ services:
 volumes:
   attendance-system-pg-data:
     name: attendance-system-pg-data
+
+networks:
+  default:
+    name: attendance-system-network
