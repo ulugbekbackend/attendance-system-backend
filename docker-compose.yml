@@ -38,6 +38,9 @@ services:
       FACE_SERVICE_URL: http://face_service:8001
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      # Davomat va yuz rasmlari — konteyner qayta yaratilganda o'chmasligi uchun.
+      - media:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -62,3 +65,4 @@ services:
 
 volumes:
   pgdata:
+  media:
