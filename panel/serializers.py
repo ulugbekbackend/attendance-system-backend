@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
+from accounts.models import ConsentText
 from accounts.phone import normalize_phone
 from attendance.models import AttendanceAttempt
 from organization.models import Branch, Employee, Holiday, Shift, ShiftDay
@@ -381,3 +382,29 @@ class PanelHolidaySerializer(serializers.ModelSerializer):
 class HolidayQuerySerializer(serializers.Serializer):
     year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
     branch = serializers.IntegerField(required=False)
+
+
+# --- Rozilik matnlari ---
+
+
+class PanelConsentTextSerializer(serializers.ModelSerializer):
+    accepted_count = serializers.IntegerField(
+        read_only=True, default=0, help_text="Shu versiyaga rozi bo'lgan xodimlar"
+    )
+    is_locked = serializers.SerializerMethodField(help_text="Faol yoki rozilik olingan matn tahrirlanmaydi")
+
+    class Meta:
+        model = ConsentText
+        fields = ["id", "version", "text", "is_active", "created_at", "accepted_count", "is_locked"]
+        read_only_fields = ["version", "is_active", "created_at"]
+
+    def get_is_locked(self, obj) -> bool:
+        return is_consent_locked(obj)
+
+
+def is_consent_locked(text: ConsentText) -> bool:
+    """Faol, rozilik olingan yoki faoldan eski (ilgari ishlatilgan) versiya — o'zgarmaydi."""
+    if text.is_active or getattr(text, "accepted_count", 0):
+        return True
+    active = ConsentText.objects.filter(is_active=True).values_list("version", flat=True).first()
+    return active is not None and text.version < active

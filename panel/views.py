@@ -1,6 +1,8 @@
 from datetime import timedelta
 
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db import transaction
+from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import mixins, status, viewsets
@@ -9,6 +11,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import ConsentText
 from attendance.models import AttendanceAttempt
 from config.exceptions import ApiError
 from faces.models import FaceTemplate
@@ -17,7 +20,7 @@ from organization.services import activate_employee, close_enroll, deactivate_em
 
 from .daily import STATUSES, daily_rows, summary
 from .period import period_stats
-from .permissions import IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
+from .permissions import IsAdmin, IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
 from .serializers import (
     AttemptQuerySerializer,
     AttemptSerializer,
@@ -28,6 +31,7 @@ from .serializers import (
     EmployeeUpdateSerializer,
     HolidayQuerySerializer,
     PanelBranchSerializer,
+    PanelConsentTextSerializer,
     PanelEmployeeSerializer,
     PanelHolidaySerializer,
     PanelShiftSerializer,
@@ -35,6 +39,7 @@ from .serializers import (
     SetPasswordSerializer,
     StatsQuerySerializer,
     StatsSummarySerializer,
+    is_consent_locked,
 )
 
 
@@ -374,3 +379,70 @@ class HolidayViewSet(
             if branch := query.validated_data.get("branch"):
                 queryset = queryset.filter(Q(branch__isnull=True) | Q(branch_id=branch))
         return queryset.order_by("date", "branch__name")
+
+
+class ConsentTextViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Biometrik rozilik matni versiyalari (faqat admin).
+
+    Yangi versiya qoralama sifatida yaratiladi, keyin faollashtiriladi. Ishlatilgan versiya o'zgarmaydi.
+    """
+
+    permission_classes = [IsAdmin]
+    serializer_class = PanelConsentTextSerializer
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return ConsentText.objects.none()
+        accepted = (
+            Employee.objects.filter(consent_version=OuterRef("version"))
+            .order_by()
+            .values("consent_version")
+            .annotate(n=Count("pk"))
+            .values("n")
+        )
+        return ConsentText.objects.annotate(accepted_count=Coalesce(Subquery(accepted[:1]), 0)).order_by("-version")
+
+    def _locked_error(self):
+        return ApiError(
+            "consent_text_locked",
+            "Bu matn ishlatilgan — o'zgartirib bo'lmaydi. Yangi versiya yarating.",
+            status.HTTP_409_CONFLICT,
+        )
+
+    def perform_create(self, serializer):
+        last = ConsentText.objects.aggregate(last=Max("version"))["last"] or 0
+        serializer.save(version=last + 1, is_active=False)
+
+    def perform_update(self, serializer):
+        if is_consent_locked(serializer.instance):
+            raise self._locked_error()
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if is_consent_locked(instance):
+            raise self._locked_error()
+        instance.delete()
+
+    @extend_schema(request=None, responses=PanelConsentTextSerializer)
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        text = self.get_object()
+        if is_consent_locked(text):
+            raise ApiError(
+                "consent_text_locked",
+                "Bu matn faol yoki eskirgan — faqat yangi versiyani faollashtirish mumkin.",
+                status.HTTP_409_CONFLICT,
+            )
+        with transaction.atomic():
+            ConsentText.objects.filter(is_active=True).update(is_active=False)
+            text.is_active = True
+            text.save(update_fields=["is_active"])
+        return Response(PanelConsentTextSerializer(self.get_queryset().get(pk=text.pk)).data)

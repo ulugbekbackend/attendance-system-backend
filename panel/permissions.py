@@ -42,3 +42,12 @@ class IsAdminOrReadOnly(BasePermission):
 
     def has_permission(self, request, view):
         return is_panel_user(request.user) and (request.method in SAFE_METHODS or is_admin(request.user))
+
+
+class IsAdmin(BasePermission):
+    """Faqat admin (masalan, rozilik matnlari)."""
+
+    message = "Bu bo'lim faqat admin uchun."
+
+    def has_permission(self, request, view):
+        return is_panel_user(request.user) and is_admin(request.user)

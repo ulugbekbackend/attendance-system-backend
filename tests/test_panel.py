@@ -5,6 +5,7 @@ import pytest
 import time_machine
 from rest_framework.test import APIClient
 
+from accounts.models import ConsentText
 from attendance.models import Attendance, AttendanceAttempt
 from faces.models import FaceTemplate
 from organization.models import Employee, Holiday, Shift
@@ -503,3 +504,44 @@ def test_holidays_manager_reads_own_and_common_only(manager, branch, other_branc
     assert names == ["Mustaqillik kuni", "Mening filialim"]
     response = api.post(f"{BASE}/holidays/", {"date": "2026-10-01", "name": "X"}, format="json")
     assert response.status_code == 403
+
+
+# --- Rozilik matnlari ---
+
+
+def test_consent_texts_admin_only(manager):
+    assert client_for(manager).get(f"{BASE}/consent-texts/").status_code == 403
+
+
+def test_consent_text_draft_edit_and_activate(admin, branch):
+    v1 = ConsentText.objects.create(version=1, text="Eski matn", is_active=True)
+    EmployeeFactory(branch=branch, consent_version=1, consent_given_at=at(MONDAY, 9))
+    api = client_for(admin)
+
+    draft = api.post(f"{BASE}/consent-texts/", {"text": "Yangi matn"}, format="json")
+    assert draft.status_code == 201, draft.json()
+    assert (draft.json()["version"], draft.json()["is_active"], draft.json()["is_locked"]) == (2, False, False)
+    draft_id = draft.json()["id"]
+    edited = api.patch(f"{BASE}/consent-texts/{draft_id}/", {"text": "Yangi matn (tahrir)"}, format="json")
+    assert edited.status_code == 200
+
+    old = api.patch(f"{BASE}/consent-texts/{v1.pk}/", {"text": "X"}, format="json")
+    assert (old.status_code, old.json()["code"]) == (409, "consent_text_locked")
+
+    activated = api.post(f"{BASE}/consent-texts/{draft_id}/activate/")
+    assert (activated.status_code, activated.json()["is_active"]) == (200, True)
+    assert list(ConsentText.objects.filter(is_active=True).values_list("version", flat=True)) == [2]
+
+    listed = {t["version"]: t for t in api.get(f"{BASE}/consent-texts/").json()}
+    assert (listed[1]["accepted_count"], listed[1]["is_locked"]) == (1, True)
+    again = api.post(f"{BASE}/consent-texts/{v1.pk}/activate/")  # eski versiyaga qaytib bo'lmaydi
+    assert again.status_code == 409
+    assert api.delete(f"{BASE}/consent-texts/{draft_id}/").status_code == 409
+
+
+def test_consent_text_draft_can_be_deleted(admin):
+    api = client_for(admin)
+    draft_id = api.post(f"{BASE}/consent-texts/", {"text": "Qoralama"}, format="json").json()["id"]
+
+    assert api.delete(f"{BASE}/consent-texts/{draft_id}/").status_code == 204
+    assert not ConsentText.objects.exists()
