@@ -5,6 +5,10 @@ from typing import Any
 
 MESSAGES = {
     "ok": "Qayd etildi.",
+    "pending_review": "Qayd etildi. Siz ofisdan tashqaridasiz — tekshiruvchi tasdiqlashi kutilmoqda.",
+    "contract_number_required": (
+        "Siz ofisdan {distance_m} m uzoqdasiz. Undiruv joyida bo'lsangiz, shartnoma raqamini kiriting."
+    ),
     "mock_location": "Soxta lokatsiya aniqlandi. Lokatsiyani o'zgartiruvchi ilovalarni o'chiring.",
     "low_accuracy": "GPS aniqligi past ({accuracy} m). Ochiqroq joyga chiqib, qayta urinib ko'ring.",
     "out_of_range": "Ofisdan {distance_m} m uzoqdasiz (ruxsat etilgan: {radius_m} m).",

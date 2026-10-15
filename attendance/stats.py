@@ -11,8 +11,8 @@ def month_range(year: int, month: int) -> tuple[date, date]:
 
 
 def worked_minutes_of(record) -> int | None:
-    """Kelish va ketish orasidagi vaqt (daqiqa); ketish qayd etilmagan bo'lsa None."""
-    if record.check_in_at is None or record.check_out_at is None:
+    """Kelish va ketish orasidagi vaqt (daqiqa); ketish qayd etilmagan yoki rad etilgan bo'lsa None."""
+    if record.check_in_at is None or record.check_out_at is None or record.check_out_rejected:
         return None
     return max(0, int((record.check_out_at - record.check_in_at).total_seconds() // 60))
 
@@ -23,9 +23,10 @@ def monthly_stats(employee, year: int, month: int) -> dict:
     Intizom = o'z vaqtida kelgan kunlar / kelgan kunlar. Uzrli sabablar (ta'til, kasallik) hali hisobga olinmaydi.
     """
     date_from, date_to = month_range(year, month)
+    # Tekshiruvchi rad etgan ofisdan tashqari kelish — kelmagan hisoblanadi.
     records = Attendance.objects.filter(
         employee=employee, date__gte=date_from, date__lte=date_to, check_in_at__isnull=False
-    )
+    ).exclude(check_in_review=Attendance.ReviewStatus.REJECTED)
     days_present = on_time = late = late_minutes = worked_minutes = 0
     for record in records:
         days_present += 1

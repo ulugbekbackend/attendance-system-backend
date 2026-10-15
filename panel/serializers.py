@@ -1,12 +1,16 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from accounts.models import ConsentText
 from accounts.phone import normalize_phone
-from attendance.models import AttendanceAttempt
+from attendance.models import AttendanceAttempt, OffsiteCheck, ReviewStatus
 from organization.models import Branch, Employee, Holiday, Shift, ShiftDay
 
 from .daily import STATUSES
@@ -26,6 +30,7 @@ class ProfileSerializer(serializers.Serializer):
     phone = serializers.CharField()
     role = serializers.CharField()
     is_admin = serializers.BooleanField()
+    can_review_collector_attendance = serializers.BooleanField()
     branches = PanelBranchBriefSerializer(many=True)
 
 
@@ -44,6 +49,7 @@ class DailySummarySerializer(serializers.Serializer):
     holiday = serializers.IntegerField(help_text="Bayram sababli kelmaganlar")
     day_off = serializers.IntegerField()
     checked_out = serializers.IntegerField()
+    pending_review = serializers.IntegerField(help_text="Ofisdan tashqari qaydi tasdiq kutayotgan undiruvchilar")
 
 
 class PanelEmployeeBriefSerializer(serializers.Serializer):
@@ -51,6 +57,7 @@ class PanelEmployeeBriefSerializer(serializers.Serializer):
     full_name = serializers.SerializerMethodField()
     phone = serializers.CharField(source="user.username")
     position = serializers.CharField()
+    employee_type = serializers.ChoiceField(choices=Employee.Type.choices)
     branch = serializers.CharField(source="branch.name")
 
     def get_full_name(self, obj) -> str:
@@ -71,6 +78,10 @@ class DailyRowSerializer(serializers.Serializer):
     worked_minutes = serializers.IntegerField(allow_null=True)
     holiday = serializers.CharField(allow_null=True, help_text="Bayram nomi (shu kun bayram bo'lsa)")
     has_check_in_photo = serializers.SerializerMethodField()
+    check_in_review = serializers.CharField(
+        source="attendance.check_in_review", allow_blank=True, default="", help_text="Bo'sh — ofisda qayd etilgan"
+    )
+    check_out_review = serializers.CharField(source="attendance.check_out_review", allow_blank=True, default="")
 
     def get_has_check_in_photo(self, obj) -> bool:
         return bool(obj.attendance and obj.attendance.check_in_photo)
@@ -168,6 +179,110 @@ class AttemptQuerySerializer(serializers.Serializer):
     reason = serializers.ChoiceField(choices=AttendanceAttempt.Reason.choices, required=False)
 
 
+# --- Undiruvchilar: ofisdan tashqari qaydlar ---
+
+
+class OffsiteCheckSerializer(serializers.ModelSerializer):
+    employee = PanelEmployeeBriefSerializer(source="attendance.employee")
+    attendance_id = serializers.IntegerField()
+    date = serializers.DateField(source="attendance.date")
+    kind_display = serializers.CharField(source="get_kind_display")
+    status_display = serializers.CharField(source="get_status_display")
+    checked_at = serializers.SerializerMethodField(help_text="Keldim/Ketdim vaqti (server)")
+    distance_m = serializers.SerializerMethodField(help_text="Filialgacha masofa, metr")
+    accuracy = serializers.SerializerMethodField(help_text="GPS aniqligi, metr")
+    score = serializers.SerializerMethodField(help_text="Yuz mosligi (0..1)")
+    check_in_status = serializers.CharField(source="attendance.check_in_status")
+    late_minutes = serializers.IntegerField(source="attendance.late_minutes")
+    has_photo = serializers.SerializerMethodField()
+    is_overdue = serializers.SerializerMethodField(help_text="24 soatdan ko'p javobsiz")
+    reviewed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OffsiteCheck
+        fields = [
+            "id",
+            "employee",
+            "attendance_id",
+            "date",
+            "kind",
+            "kind_display",
+            "status",
+            "status_display",
+            "checked_at",
+            "contract_number",
+            "lat",
+            "lng",
+            "accuracy",
+            "distance_m",
+            "score",
+            "check_in_status",
+            "late_minutes",
+            "has_photo",
+            "created_at",
+            "is_overdue",
+            "reviewed_by_name",
+            "reviewed_at",
+            "review_comment",
+        ]
+        read_only_fields = fields  # faqat javob uchun — sxemada hamma maydon majburiy
+
+    def _is_check_in(self, obj) -> bool:
+        return obj.kind == OffsiteCheck.Kind.CHECK_IN
+
+    @extend_schema_field(OpenApiTypes.DATETIME)
+    def get_checked_at(self, obj):
+        value = obj.attendance.check_in_at if self._is_check_in(obj) else obj.attendance.check_out_at
+        return serializers.DateTimeField().to_representation(value) if value else None
+
+    def get_distance_m(self, obj) -> int:
+        return round(obj.distance_m)
+
+    def get_accuracy(self, obj) -> int | None:
+        return None if obj.accuracy is None else round(obj.accuracy)
+
+    def get_score(self, obj) -> float | None:
+        value = obj.attendance.check_in_score if self._is_check_in(obj) else obj.attendance.check_out_score
+        return None if value is None else round(value, 3)
+
+    def get_has_photo(self, obj) -> bool:
+        return bool(obj.attendance.check_in_photo if self._is_check_in(obj) else obj.attendance.check_out_photo)
+
+    def get_is_overdue(self, obj) -> bool:
+        return obj.status == ReviewStatus.PENDING and obj.created_at < overdue_before()
+
+    def get_reviewed_by_name(self, obj) -> str | None:
+        user = obj.reviewed_by
+        return (user.get_full_name() or user.username) if user else None
+
+
+REVIEW_OVERDUE_HOURS = 24
+
+
+def overdue_before():
+    return timezone.now() - timedelta(hours=REVIEW_OVERDUE_HOURS)
+
+
+class OffsiteCheckQuerySerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=[*ReviewStatus.values, "all"], required=False, default="pending")
+    branch = serializers.IntegerField(required=False)
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+
+
+class OffsiteReviewSerializer(serializers.Serializer):
+    comment = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+
+class OffsiteRejectSerializer(serializers.Serializer):
+    comment = serializers.CharField(max_length=500, help_text="Rad etish sababi (majburiy)")
+
+
+class OffsiteCountSerializer(serializers.Serializer):
+    pending = serializers.IntegerField()
+    overdue = serializers.IntegerField(help_text=f"{REVIEW_OVERDUE_HOURS} soatdan ko'p javobsiz")
+
+
 # --- Xodimlar ---
 
 
@@ -194,6 +309,7 @@ class PanelEmployeeSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "position",
+            "employee_type",
             "branch",
             "shift",
             "is_active",
@@ -221,6 +337,7 @@ class EmployeeCreateSerializer(EmployeeWriteMixin, serializers.Serializer):
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150)
     position = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    employee_type = serializers.ChoiceField(choices=Employee.Type.choices)
     branch = _scoped_branch_field()
     shift = serializers.PrimaryKeyRelatedField(queryset=Shift.objects.all())
     can_enroll = serializers.BooleanField(default=True)
@@ -257,6 +374,7 @@ class EmployeeCreateSerializer(EmployeeWriteMixin, serializers.Serializer):
             branch=validated_data["branch"],
             shift=validated_data["shift"],
             position=validated_data["position"],
+            employee_type=validated_data["employee_type"],
             can_enroll=validated_data["can_enroll"],
         )
 
@@ -265,6 +383,7 @@ class EmployeeUpdateSerializer(EmployeeWriteMixin, serializers.Serializer):
     first_name = serializers.CharField(max_length=150, required=False)
     last_name = serializers.CharField(max_length=150, required=False)
     position = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    employee_type = serializers.ChoiceField(choices=Employee.Type.choices, required=False)
     branch = _scoped_branch_field()
     shift = serializers.PrimaryKeyRelatedField(queryset=Shift.objects.all(), required=False)
 
@@ -279,7 +398,7 @@ class EmployeeUpdateSerializer(EmployeeWriteMixin, serializers.Serializer):
             if field in validated_data:
                 setattr(user, field, validated_data[field])
         user.save(update_fields=["first_name", "last_name"])
-        for field in ("position", "branch", "shift"):
+        for field in ("position", "employee_type", "branch", "shift"):
             if field in validated_data:
                 setattr(employee, field, validated_data[field])
         employee.save()

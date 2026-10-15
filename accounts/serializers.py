@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from attendance.shifts import get_shift_window
+from organization.models import Employee
 
 from .phone import normalize_phone
 
@@ -57,6 +58,9 @@ class MeSerializer(serializers.Serializer):
     first_name = serializers.CharField()
     last_name = serializers.CharField()
     position = serializers.CharField()
+    employee_type = serializers.ChoiceField(
+        choices=Employee.Type.choices, help_text="collector — ofisdan tashqarida ham qayd eta oladi"
+    )
     branch = BranchBriefSerializer()
     shift = ShiftSerializer()
     today_shift = TodayShiftSerializer(allow_null=True)
@@ -76,6 +80,7 @@ class MeSerializer(serializers.Serializer):
             "first_name": user.first_name,
             "last_name": user.last_name,
             "position": employee.position,
+            "employee_type": employee.employee_type,
             "branch": employee.branch,
             "shift": {
                 "name": employee.shift.name,

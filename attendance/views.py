@@ -41,7 +41,7 @@ def result_response(result) -> Response:
     if not result.success:
         return error_response(result.reason, result.message, status.HTTP_422_UNPROCESSABLE_ENTITY, result.details)
     return Response(
-        {"code": "ok", "message": result.message, "attendance": AttendanceSerializer(result.attendance).data}
+        {"code": result.reason, "message": result.message, "attendance": AttendanceSerializer(result.attendance).data}
     )
 
 
@@ -71,6 +71,7 @@ class _CheckView(APIView):
             location=serializer.to_location(),
             nonce=serializer.validated_data["nonce"],
             challenge=serializer.validated_data["challenge"],
+            contract_number=serializer.validated_data["contract_number"],
         )
         return result_response(type(self).perform(request.user.employee, submission))
 

@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from .models import Attendance
 from .nonce import CHALLENGES
-from .services import Location
+from .services import Location, normalize_contract_number
 from .stats import worked_minutes_of
 
 
@@ -31,6 +31,16 @@ class CheckInputSerializer(LocationInputSerializer):
     photo = serializers.ImageField(validators=[validate_photo_size])
     nonce = serializers.CharField(max_length=100)
     challenge = serializers.ChoiceField(choices=CHALLENGES, help_text="challenge/ javobidagi harakat (bajarilgan).")
+    contract_number = serializers.CharField(
+        max_length=50,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Undiruvchi ofisdan tashqarida bo'lsa majburiy (masalan HN12345). Ofisda e'tiborga olinmaydi.",
+    )
+
+    def validate_contract_number(self, value):
+        return normalize_contract_number(value)
 
 
 class EnrollInputSerializer(LocationInputSerializer):
@@ -68,6 +78,8 @@ class AttendanceSerializer(serializers.ModelSerializer):
             "check_in_distance_m",
             "check_out_distance_m",
             "worked_minutes",
+            "check_in_review",
+            "check_out_review",
         ]
 
     def get_check_in_distance_m(self, obj) -> int | None:

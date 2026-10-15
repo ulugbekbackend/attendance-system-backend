@@ -34,7 +34,7 @@ class EmployeeCreationForm(forms.ModelForm):
 
     class Meta:
         model = Employee
-        fields = ("branch", "shift", "position", "can_enroll")
+        fields = ("branch", "shift", "position", "employee_type", "can_enroll")
 
     def clean_phone(self):
         phone = normalize_phone(self.cleaned_data["phone"])

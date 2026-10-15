@@ -10,6 +10,7 @@ router.register("branches", views.BranchViewSet, basename="panel-branch")
 router.register("shifts", views.ShiftViewSet, basename="panel-shift")
 router.register("holidays", views.HolidayViewSet, basename="panel-holiday")
 router.register("consent-texts", views.ConsentTextViewSet, basename="panel-consent-text")
+router.register("offsite-checks", views.OffsiteCheckViewSet, basename="panel-offsite-check")
 
 urlpatterns = [
     path("profile/", views.ProfileView.as_view(), name="panel-profile"),

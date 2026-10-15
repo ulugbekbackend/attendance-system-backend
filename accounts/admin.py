@@ -7,10 +7,10 @@ from .models import ConsentText, User
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
     list_display = ("username", "first_name", "last_name", "role", "is_active")
-    list_filter = ("role", "is_active", "is_staff")
+    list_filter = ("role", "can_review_collector_attendance", "is_active", "is_staff")
     search_fields = ("username", "first_name", "last_name")
-    fieldsets = BaseUserAdmin.fieldsets + (("Rol", {"fields": ("role",)}),)
-    add_fieldsets = BaseUserAdmin.add_fieldsets + (("Rol", {"fields": ("role",)}),)
+    fieldsets = BaseUserAdmin.fieldsets + (("Rol", {"fields": ("role", "can_review_collector_attendance")}),)
+    add_fieldsets = BaseUserAdmin.add_fieldsets + (("Rol", {"fields": ("role", "can_review_collector_attendance")}),)
 
 
 @admin.register(ConsentText)

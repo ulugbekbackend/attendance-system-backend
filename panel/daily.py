@@ -3,6 +3,9 @@
 "Kelmagan" yozuvlari hali avtomatik yaratilmaydi — shuning uchun shu yerda ish jadvalidan hisoblanadi:
 faol xodim, shu hafta kuni smenasida ish kuni, `Attendance` yozuvi yo'q → bayram bo'lsa "bayram",
 smena tugagan bo'lsa "kelmadi", aks holda "kutilmoqda". Bayramda kelgan xodim odatdagidek hisoblanadi.
+
+Undiruvchining ofisdan tashqari kelishi tasdiqlanguncha "keldi" hisoblanadi (tasdiq holati alohida ko'rinadi);
+tekshiruvchi rad etsa — "kelmadi".
 """
 
 from dataclasses import dataclass
@@ -50,7 +53,10 @@ def day_row(employee, day: date, record: Attendance | None, holiday: str | None,
     shift_day = next((d for d in employee.shift.days.all() if d.weekday == day.weekday()), None)
     start = datetime.combine(day, shift_day.start_time, tz) if shift_day else None
     end = datetime.combine(day, shift_day.end_time, tz) if shift_day else None
-    if record and record.check_in_at:
+    if record and record.check_in_at and record.check_in_rejected:
+        status = ABSENT
+        start, end = record.expected_start, record.expected_end
+    elif record and record.check_in_at:
         status = LATE if record.check_in_status == Attendance.CheckInStatus.LATE else PRESENT
         start, end = record.expected_start, record.expected_end
     elif record and record.status == Attendance.Status.ABSENT:
@@ -95,4 +101,9 @@ def summary(rows: list[DailyRow]) -> dict:
         "holiday": counts[HOLIDAY],
         "day_off": counts[DAY_OFF],
         "checked_out": sum(1 for r in rows if r.attendance and r.attendance.check_out_at),
+        "pending_review": sum(1 for r in rows if r.attendance and _has_pending_review(r.attendance)),
     }
+
+
+def _has_pending_review(record: Attendance) -> bool:
+    return Attendance.ReviewStatus.PENDING in (record.check_in_review, record.check_out_review)

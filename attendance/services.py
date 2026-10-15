@@ -2,6 +2,9 @@
 
 Vaqt FAQAT server vaqti (`timezone.now()`); mijoz yuborgan vaqt ishlatilmaydi.
 Har urinish (muvaffaqiyatli ham) `AttendanceAttempt` ga yoziladi; rad etilganlarida rasm dalil sifatida saqlanadi.
+
+Undiruvchi ofis radiusidan tashqarida ham qayd eta oladi (shartnoma raqami bilan): davomat yoziladi, lekin
+`OffsiteCheck` ochiladi va tekshiruvchi tasdiqlaguncha holati "kutilmoqda".
 """
 
 import uuid
@@ -17,7 +20,7 @@ from faces import client as face_client
 from faces.matching import best_match_score, is_match
 
 from .geo import haversine_m
-from .models import Attendance, AttendanceAttempt
+from .models import Attendance, AttendanceAttempt, OffsiteCheck, ReviewStatus
 from .nonce import consume_nonce
 from .results import Rejected, Result
 from .shifts import get_shift_window
@@ -37,6 +40,19 @@ class Submission:
     location: Location
     nonce: str | None
     challenge: str | None = None  # telefonda bajarilgan harakat (server bergani bilan solishtiriladi)
+    contract_number: str = ""  # undiruvchi ofisdan tashqarida bo'lsa majburiy
+
+
+@dataclass(frozen=True)
+class Verified:
+    distance: float
+    score: float
+    offsite: bool  # undiruvchi ofis radiusidan tashqarida — tekshiruvchi tasdig'i kerak
+
+
+def normalize_contract_number(value: str | None) -> str:
+    """Format tekshirilmaydi; faqat bir shartnoma ikki xil yozilib qolmasligi uchun: chetdagi bo'sh joy, katta harf."""
+    return (value or "").strip().upper()
 
 
 # --- Tekshiruvlar ---
@@ -49,8 +65,11 @@ def check_employee(employee) -> None:
         raise Rejected("no_consent")
 
 
-def verify_location(employee, location: Location, ctx: dict | None = None) -> float:
-    """Filialgacha masofani qaytaradi yoki rad etadi. `ctx` ga log uchun masofa yoziladi."""
+def verify_location(employee, location: Location, ctx: dict | None = None, allow_offsite: bool = False) -> float:
+    """Filialgacha masofani qaytaradi yoki rad etadi. `ctx` ga log uchun masofa yoziladi.
+
+    `allow_offsite` — radiusdan tashqarisi rad etilmaydi (undiruvchi); qolgan tekshiruvlar o'zgarmaydi.
+    """
     if location.is_mock:
         raise Rejected("mock_location")
     if location.accuracy is None or location.accuracy > settings.GPS_MAX_ACCURACY_M:
@@ -59,7 +78,7 @@ def verify_location(employee, location: Location, ctx: dict | None = None) -> fl
     distance = haversine_m(location.lat, location.lng, branch.lat, branch.lng)
     if ctx is not None:
         ctx["distance_m"] = distance
-    if distance > branch.radius_m:
+    if distance > branch.radius_m and not allow_offsite:
         raise Rejected("out_of_range", distance_m=_round(distance), radius_m=branch.radius_m)
     return distance
 
@@ -83,12 +102,16 @@ def verify_face(employee, photo: bytes, ctx: dict | None = None) -> float:
     return score
 
 
-def _verify_submission(employee, submission: Submission, ctx: dict) -> tuple[float, float]:
+def _verify_submission(employee, submission: Submission, ctx: dict) -> Verified:
     if not consume_nonce(employee, submission.nonce, submission.challenge):
         raise Rejected("invalid_nonce")
-    distance = verify_location(employee, submission.location, ctx)
+    distance = verify_location(employee, submission.location, ctx, allow_offsite=employee.is_collector)
+    offsite = distance > employee.branch.radius_m
+    if offsite and not submission.contract_number:
+        # Yuz servisiga borishdan oldin: shartnoma raqamisiz ofisdan tashqari qayd qabul qilinmaydi.
+        raise Rejected("contract_number_required", distance_m=_round(distance))
     score = verify_face(employee, submission.photo, ctx)
-    return distance, score
+    return Verified(distance, score, offsite)
 
 
 # --- Check-in ---
@@ -108,7 +131,7 @@ def perform_check_in(employee, submission: Submission) -> Result:
         if Attendance.objects.filter(employee=employee, date=window.date).exists():
             raise Rejected("already_done")
 
-        distance, score = _verify_submission(employee, submission, ctx)
+        verified = _verify_submission(employee, submission, ctx)
 
         late = now > window.start + timedelta(minutes=window.grace_minutes)
         try:
@@ -123,11 +146,14 @@ def perform_check_in(employee, submission: Submission) -> Result:
                     check_in_status=Attendance.CheckInStatus.LATE if late else Attendance.CheckInStatus.ON_TIME,
                     # Kechikish ish boshlanishidan hisoblanadi; grace faqat "kechikdi" chegarasi.
                     late_minutes=_minutes(now - window.start) if late else 0,
-                    check_in_distance_m=distance,
-                    check_in_score=score,
+                    check_in_distance_m=verified.distance,
+                    check_in_score=verified.score,
+                    check_in_review=ReviewStatus.PENDING if verified.offsite else "",
                 )
                 attendance.check_in_photo.save(_photo_name(), ContentFile(submission.photo), save=False)
                 attendance.save()
+                if verified.offsite:
+                    _open_offsite_check(attendance, OffsiteCheck.Kind.CHECK_IN, submission, verified)
         except IntegrityError as exc:
             # Tugma ikki marta bosilgan: parallel so'rov allaqachon yozib bo'ldi. Yozilgan faylni tozalaymiz.
             attendance.check_in_photo.storage.delete(attendance.check_in_photo.name)
@@ -136,7 +162,7 @@ def perform_check_in(employee, submission: Submission) -> Result:
         return _reject(employee, AttendanceAttempt.Kind.CHECK_IN, rejection, submission, ctx)
 
     record_attempt(employee, AttendanceAttempt.Kind.CHECK_IN, True, "ok", submission.location, ctx)
-    return Result(True, "ok", attendance=attendance)
+    return Result(True, "pending_review" if verified.offsite else "ok", attendance=attendance)
 
 
 # --- Check-out ---
@@ -156,7 +182,7 @@ def perform_check_out(employee, submission: Submission) -> Result:
         if now > closes:
             raise Rejected("outside_shift_window", opens=_hm(attendance.check_in_at), closes=_hm(closes))
 
-        distance, score = _verify_submission(employee, submission, ctx)
+        verified = _verify_submission(employee, submission, ctx)
 
         with transaction.atomic():
             attendance = Attendance.objects.select_for_update().get(pk=attendance.pk)
@@ -169,10 +195,15 @@ def perform_check_out(employee, submission: Submission) -> Result:
             )
             attendance.early_leave_minutes = _minutes(attendance.expected_end - now) if early else 0
             attendance.overtime_minutes = 0 if early else _minutes(now - attendance.expected_end)
-            attendance.check_out_distance_m = distance
-            attendance.check_out_score = score
+            attendance.check_out_distance_m = verified.distance
+            attendance.check_out_score = verified.score
+            attendance.check_out_review = ReviewStatus.PENDING if verified.offsite else ""
             attendance.check_out_photo.save(_photo_name(), ContentFile(submission.photo), save=False)
             attendance.save()
+            # Takroriy ketish: avvalgi ketish tekshiruvi oxirgisi bilan almashtiriladi (ofisda bo'lsa — o'chadi).
+            attendance.offsite_checks.filter(kind=OffsiteCheck.Kind.CHECK_OUT).delete()
+            if verified.offsite:
+                _open_offsite_check(attendance, OffsiteCheck.Kind.CHECK_OUT, submission, verified)
             if old_photo:
                 storage = attendance.check_out_photo.storage
                 transaction.on_commit(lambda: storage.delete(old_photo))
@@ -180,10 +211,46 @@ def perform_check_out(employee, submission: Submission) -> Result:
         return _reject(employee, AttendanceAttempt.Kind.CHECK_OUT, rejection, submission, ctx)
 
     record_attempt(employee, AttendanceAttempt.Kind.CHECK_OUT, True, "ok", submission.location, ctx)
-    return Result(True, "ok", attendance=attendance)
+    return Result(True, "pending_review" if verified.offsite else "ok", attendance=attendance)
+
+
+# --- Ofisdan tashqari qayd: tekshiruvchi qarori ---
+
+
+class AlreadyReviewed(Exception):
+    pass
+
+
+def review_offsite_check(check_id: int, reviewer, approve: bool, comment: str = "") -> OffsiteCheck:
+    """Tasdiqlash yoki rad etish. Bir nechta tekshiruvchi bo'lsa — birinchi qaror yopadi (`AlreadyReviewed`)."""
+    with transaction.atomic():
+        check = OffsiteCheck.objects.select_for_update().get(pk=check_id)
+        if check.status != ReviewStatus.PENDING:
+            raise AlreadyReviewed
+        check.status = ReviewStatus.APPROVED if approve else ReviewStatus.REJECTED
+        check.reviewed_by = reviewer
+        check.reviewed_at = timezone.now()
+        check.review_comment = comment.strip()
+        check.save(update_fields=["status", "reviewed_by", "reviewed_at", "review_comment"])
+        field = "check_in_review" if check.kind == OffsiteCheck.Kind.CHECK_IN else "check_out_review"
+        Attendance.objects.filter(pk=check.attendance_id).update(**{field: check.status})
+    return check
 
 
 # --- Yordamchilar ---
+
+
+def _open_offsite_check(attendance, kind, submission: Submission, verified: Verified) -> OffsiteCheck:
+    location = submission.location
+    return OffsiteCheck.objects.create(
+        attendance=attendance,
+        kind=kind,
+        contract_number=submission.contract_number,
+        lat=location.lat,
+        lng=location.lng,
+        accuracy=location.accuracy,
+        distance_m=verified.distance,
+    )
 
 
 def _reject(employee, kind, rejection: Rejected, submission: Submission, ctx: dict) -> Result:

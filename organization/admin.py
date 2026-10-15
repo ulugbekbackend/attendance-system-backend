@@ -45,8 +45,18 @@ class HolidayAdmin(admin.ModelAdmin):
 
 @admin.register(Employee)
 class EmployeeAdmin(admin.ModelAdmin):
-    list_display = ("__str__", "branch", "shift", "position", "is_active", "can_enroll", "is_enrolled", "has_consent")
-    list_filter = ("is_active", "branch", "shift", "can_enroll")
+    list_display = (
+        "__str__",
+        "branch",
+        "shift",
+        "position",
+        "employee_type",
+        "is_active",
+        "can_enroll",
+        "is_enrolled",
+        "has_consent",
+    )
+    list_filter = ("is_active", "employee_type", "branch", "shift", "can_enroll")
     search_fields = ("user__first_name", "user__last_name", "user__username", "position")
     list_select_related = ("user", "branch", "shift")
     autocomplete_fields = ("user",)
@@ -56,7 +66,7 @@ class EmployeeAdmin(admin.ModelAdmin):
     # Qo'shish sahifasi: login + parol + ism + filial/smena bitta formada.
     add_fieldsets = (
         ("Kirish ma'lumotlari", {"fields": ("phone", "password1", "password2")}),
-        ("Shaxsiy ma'lumotlar", {"fields": ("first_name", "last_name", "position")}),
+        ("Shaxsiy ma'lumotlar", {"fields": ("first_name", "last_name", "position", "employee_type")}),
         ("Ish joyi", {"fields": ("branch", "shift", "can_enroll")}),
     )
 

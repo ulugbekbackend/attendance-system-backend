@@ -138,6 +138,11 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     # So'rov tanasi uchun alohida komponentlar (faqat o'qiladigan maydonlarsiz) — frontend tiplari to'g'ri chiqadi.
     "COMPONENT_SPLIT_REQUEST": True,
+    # Bir xil choices bir nechta serializer/modelda — bitta nom bilan (frontend tiplari barqaror).
+    "ENUM_NAME_OVERRIDES": {
+        "EmployeeTypeEnum": "organization.models.Employee.Type",
+        "ReviewStatusEnum": "attendance.models.ReviewStatus",
+    },
 }
 
 CORS_ALLOWED_ORIGINS = config("CORS_ALLOWED_ORIGINS", default="", cast=Csv())

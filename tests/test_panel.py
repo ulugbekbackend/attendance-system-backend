@@ -120,6 +120,7 @@ def test_daily_statuses_and_dashboard(manager, branch, other_branch):
         "holiday": 0,
         "day_off": 0,
         "checked_out": 1,
+        "pending_review": 0,
     }
     assert (evening["absent"], evening["waiting"]) == (1, 0)
 
@@ -286,6 +287,7 @@ def test_create_employee(manager, branch):
             "first_name": "Ali",
             "last_name": "Valiyev",
             "position": "Kassir",
+            "employee_type": "collector",
             "branch": branch.pk,
             "shift": shift.pk,
         },
@@ -295,6 +297,7 @@ def test_create_employee(manager, branch):
     assert response.status_code == 201, response.json()
     body = response.json()
     assert (body["phone"], body["branch"]["name"], body["can_enroll"]) == ("998905554433", "Bosh ofis", True)
+    assert body["employee_type"] == "collector"
     employee = Employee.objects.get(pk=body["id"])
     assert employee.user.check_password("Kuchli-parol-2026")
     assert employee.user.role == "employee" and employee.user.is_staff is False
@@ -307,6 +310,7 @@ def test_manager_cannot_create_in_foreign_branch(manager, other_branch):
             "phone": "905554433",
             "password": "Kuchli-parol-2026",
             "first_name": "A",
+            "employee_type": "office",
             "last_name": "B",
             "branch": other_branch.pk,
             "shift": ShiftFactory().pk,
@@ -329,6 +333,7 @@ def test_create_employee_validation(manager, branch):
             "phone": "905554433",
             "password": "Kuchli-parol-2026",
             "first_name": "A",
+            "employee_type": "office",
             "last_name": "B",
             "branch": branch.pk,
             "shift": shift.pk,
@@ -341,6 +346,7 @@ def test_create_employee_validation(manager, branch):
             "phone": "905554400",
             "password": "123",
             "first_name": "A",
+            "employee_type": "office",
             "last_name": "B",
             "branch": branch.pk,
             "shift": shift.pk,
@@ -444,6 +450,7 @@ def test_password_complexity_required(manager, branch, password, missing):
             "phone": "905550000",
             "password": password,
             "first_name": "A",
+            "employee_type": "office",
             "last_name": "B",
             "branch": branch.pk,
             "shift": ShiftFactory().pk,

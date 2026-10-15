@@ -32,6 +32,12 @@ class User(AbstractUser):
         error_messages={"unique": "Bu telefon raqami bilan foydalanuvchi allaqachon mavjud."},
     )
     role = models.CharField("rol", max_length=16, choices=Role.choices, default=Role.EMPLOYEE)
+    can_review_collector_attendance = models.BooleanField(
+        "undiruvchilar davomatini tasdiqlaydi",
+        default=False,
+        help_text="Undiruvchilarning ofisdan tashqaridagi Keldim/Ketdim'ini tasdiqlaydi yoki rad etadi "
+        "(o'z filiallari bo'yicha). Admin bu belgisiz ham tasdiqlay oladi.",
+    )
 
     objects = UserManager()
 

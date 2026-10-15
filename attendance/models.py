@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 
@@ -8,8 +9,22 @@ def attendance_photo_path(instance, filename):
     return f"attendance/{uuid.uuid4().hex}.jpg"
 
 
+class ReviewStatus(models.TextChoices):
+    """Undiruvchining ofisdan tashqaridagi Keldim/Ketdim'i: tekshiruvchi qarori."""
+
+    PENDING = "pending", "Tasdiq kutilmoqda"
+    APPROVED = "approved", "Tasdiqlandi"
+    REJECTED = "rejected", "Rad etildi"
+
+
 class Attendance(models.Model):
-    """Bir xodimning bir kundagi davomat yozuvi. Vaqtlar faqat server vaqti."""
+    """Bir xodimning bir kundagi davomat yozuvi. Vaqtlar faqat server vaqti.
+
+    `check_in_review` / `check_out_review` — ofisdan tashqarida qayd etilgan bo'lsa tekshiruv holati
+    (tafsilot `OffsiteCheck` da), ofisda bo'lsa bo'sh. Rad etilgan kelish hisobotlarda "kelmadi" hisoblanadi.
+    """
+
+    ReviewStatus = ReviewStatus
 
     class Status(models.TextChoices):
         PRESENT = "present", "Keldi"
@@ -38,12 +53,18 @@ class Attendance(models.Model):
     check_in_distance_m = models.FloatField("kelishda masofa (m)", null=True, blank=True)
     check_in_score = models.FloatField("kelishda yuz mosligi", null=True, blank=True)
     check_in_photo = models.ImageField("kelishdagi rasm", upload_to=attendance_photo_path, blank=True)
+    check_in_review = models.CharField(
+        "kelish tekshiruvi", max_length=10, choices=ReviewStatus.choices, blank=True, help_text="Bo'sh — ofisda."
+    )
 
     check_out_at = models.DateTimeField("ketgan vaqt", null=True, blank=True)
     check_out_status = models.CharField("ketish holati", max_length=15, choices=CheckOutStatus.choices, blank=True)
     check_out_distance_m = models.FloatField("ketishda masofa (m)", null=True, blank=True)
     check_out_score = models.FloatField("ketishda yuz mosligi", null=True, blank=True)
     check_out_photo = models.ImageField("ketishdagi rasm", upload_to=attendance_photo_path, blank=True)
+    check_out_review = models.CharField(
+        "ketish tekshiruvi", max_length=10, choices=ReviewStatus.choices, blank=True, help_text="Bo'sh — ofisda."
+    )
 
     late_minutes = models.PositiveIntegerField(
         "kechikish (daqiqa)", default=0, help_text="Ish boshlanishidan hisoblanadi (grace faqat holat chegarasi)."
@@ -69,6 +90,59 @@ class Attendance(models.Model):
     def __str__(self):
         return f"{self.employee} — {self.date}"
 
+    @property
+    def check_in_rejected(self) -> bool:
+        return self.check_in_review == ReviewStatus.REJECTED
+
+    @property
+    def check_out_rejected(self) -> bool:
+        return self.check_out_review == ReviewStatus.REJECTED
+
+
+class OffsiteCheck(models.Model):
+    """Undiruvchining ofisdan tashqaridagi Keldim yoki Ketdim'i — tekshiruvchi lokatsiyani ko'rib tasdiqlaydi.
+
+    Har davomatda har tur (kelish/ketish) uchun bittadan; takroriy ketishda oxirgisi bilan almashtiriladi.
+    """
+
+    class Kind(models.TextChoices):
+        CHECK_IN = "check_in", "Kelish"
+        CHECK_OUT = "check_out", "Ketish"
+
+    attendance = models.ForeignKey(
+        Attendance, on_delete=models.CASCADE, related_name="offsite_checks", verbose_name="davomat"
+    )
+    kind = models.CharField("turi", max_length=10, choices=Kind.choices)
+    status = models.CharField("holat", max_length=10, choices=ReviewStatus.choices, default=ReviewStatus.PENDING)
+    contract_number = models.CharField("shartnoma raqami", max_length=50)
+    lat = models.FloatField("kenglik")
+    lng = models.FloatField("uzunlik")
+    accuracy = models.FloatField("GPS aniqligi (m)", null=True, blank=True)
+    distance_m = models.FloatField("filialgacha masofa (m)")
+    created_at = models.DateTimeField("qayd etilgan", auto_now_add=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="tekshiruvchi",
+    )
+    reviewed_at = models.DateTimeField("tekshirilgan vaqt", null=True, blank=True)
+    review_comment = models.CharField("izoh", max_length=500, blank=True)
+
+    class Meta:
+        verbose_name = "ofisdan tashqari qayd"
+        verbose_name_plural = "ofisdan tashqari qaydlar"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["attendance", "kind"], name="offsite_check_unique_attendance_kind"),
+        ]
+        indexes = [models.Index(fields=["status", "created_at"])]
+
+    def __str__(self):
+        return f"{self.attendance} — {self.get_kind_display()} — {self.get_status_display()}"
+
 
 class AttendanceAttempt(models.Model):
     """Har bir check-in / check-out / enroll urinishi (muvaffaqiyatli yoki rad etilgan)."""
@@ -83,6 +157,7 @@ class AttendanceAttempt(models.Model):
         MOCK_LOCATION = "mock_location", "Soxta lokatsiya"
         LOW_ACCURACY = "low_accuracy", "GPS aniqligi past"
         OUT_OF_RANGE = "out_of_range", "Ofisdan tashqarida"
+        CONTRACT_NUMBER_REQUIRED = "contract_number_required", "Shartnoma raqami kiritilmagan"
         NO_FACE = "no_face", "Yuz topilmadi"
         MULTIPLE_FACES = "multiple_faces", "Bir nechta yuz"
         FACE_TOO_SMALL = "face_too_small", "Yuz juda kichik"

@@ -12,7 +12,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import ConsentText
-from attendance.models import AttendanceAttempt
+from attendance.models import AttendanceAttempt, OffsiteCheck, ReviewStatus
+from attendance.services import AlreadyReviewed, review_offsite_check
 from config.exceptions import ApiError
 from faces.models import FaceTemplate
 from organization.models import Branch, Employee, Holiday, Shift
@@ -20,7 +21,16 @@ from organization.services import activate_employee, close_enroll, deactivate_em
 
 from .daily import STATUSES, daily_rows, summary
 from .period import period_stats
-from .permissions import IsAdmin, IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
+from .permissions import (
+    IsAdmin,
+    IsAdminOrReadOnly,
+    IsCollectorReviewer,
+    IsPanelUser,
+    can_review_offsite,
+    is_admin,
+    visible_branches,
+    visible_employees,
+)
 from .serializers import (
     AttemptQuerySerializer,
     AttemptSerializer,
@@ -30,6 +40,11 @@ from .serializers import (
     EmployeeCreateSerializer,
     EmployeeUpdateSerializer,
     HolidayQuerySerializer,
+    OffsiteCheckQuerySerializer,
+    OffsiteCheckSerializer,
+    OffsiteCountSerializer,
+    OffsiteRejectSerializer,
+    OffsiteReviewSerializer,
     PanelBranchSerializer,
     PanelConsentTextSerializer,
     PanelEmployeeSerializer,
@@ -40,6 +55,7 @@ from .serializers import (
     StatsQuerySerializer,
     StatsSummarySerializer,
     is_consent_locked,
+    overdue_before,
 )
 
 
@@ -63,6 +79,7 @@ class ProfileView(APIView):
             "phone": user.username,
             "role": "admin" if is_admin(user) else user.role,
             "is_admin": is_admin(user),
+            "can_review_collector_attendance": can_review_offsite(user),
             "branches": visible_branches(user).filter(is_active=True),
         }
         return Response(ProfileSerializer(data).data)
@@ -209,6 +226,8 @@ class EmployeeViewSet(
             )
         if branch := params.get("branch"):
             queryset = queryset.filter(branch_id=branch)
+        if employee_type := params.get("type"):
+            queryset = queryset.filter(employee_type=employee_type)
         if params.get("active", "true") != "all":
             queryset = queryset.filter(is_active=params.get("active", "true") == "true")
         return queryset
@@ -223,6 +242,7 @@ class EmployeeViewSet(
             OpenApiParameter("search", str, description="Ism, familiya, telefon yoki lavozim"),
             OpenApiParameter("branch", int),
             OpenApiParameter("active", str, enum=["true", "false", "all"], description="Standart: true"),
+            OpenApiParameter("type", str, enum=Employee.Type.values, description="Xodim turi"),
         ]
     )
     def list(self, request, *args, **kwargs):
@@ -301,6 +321,84 @@ class EmployeeViewSet(
         employee.user.set_password(serializer.validated_data["password"])
         employee.user.save(update_fields=["password"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class OffsiteCheckViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """Undiruvchilarning ofisdan tashqari Keldim/Ketdim'lari: ro'yxat, tasdiqlash, rad etish.
+
+    Faqat admin va "undiruvchilar davomatini tasdiqlaydi" belgisi bor menejer (o'z filiallari).
+    """
+
+    permission_classes = [IsCollectorReviewer]
+    serializer_class = OffsiteCheckSerializer
+    pagination_class = PanelPagination
+
+    def _scoped(self):
+        return OffsiteCheck.objects.filter(attendance__employee__in=visible_employees(self.request.user))
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("status", str, enum=[*ReviewStatus.values, "all"], description="Standart: pending"),
+            OpenApiParameter("branch", int),
+            OpenApiParameter("date_from", str, description="YYYY-MM-DD"),
+            OpenApiParameter("date_to", str, description="YYYY-MM-DD"),
+        ]
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return OffsiteCheck.objects.none()
+        queryset = self._scoped().select_related(
+            "attendance__employee__user", "attendance__employee__branch", "reviewed_by"
+        )
+        if self.action != "list":
+            return queryset
+        query = OffsiteCheckQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        if params["status"] != "all":
+            queryset = queryset.filter(status=params["status"])
+        if branch := params.get("branch"):
+            queryset = queryset.filter(attendance__employee__branch_id=branch)
+        if date_from := params.get("date_from"):
+            queryset = queryset.filter(attendance__date__gte=date_from)
+        if date_to := params.get("date_to"):
+            queryset = queryset.filter(attendance__date__lte=date_to)
+        # Kutilayotganlar — eng eskisi tepada (navbat); qolganlari — yangisi tepada.
+        return queryset.order_by("created_at" if params["status"] == ReviewStatus.PENDING else "-created_at")
+
+    @extend_schema(responses=OffsiteCountSerializer)
+    @action(detail=False, methods=["get"])
+    def count(self, request):
+        pending = self._scoped().filter(status=ReviewStatus.PENDING)
+        data = {"pending": pending.count(), "overdue": pending.filter(created_at__lt=overdue_before()).count()}
+        return Response(OffsiteCountSerializer(data).data)
+
+    def _review(self, approve: bool, comment: str):
+        check = self.get_object()
+        try:
+            review_offsite_check(check.pk, self.request.user, approve, comment)
+        except AlreadyReviewed as exc:
+            raise ApiError(
+                "already_reviewed", "Bu qayd allaqachon ko'rib chiqilgan.", status.HTTP_409_CONFLICT
+            ) from exc
+        return Response(OffsiteCheckSerializer(self.get_queryset().get(pk=check.pk)).data)
+
+    @extend_schema(request=OffsiteReviewSerializer, responses=OffsiteCheckSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        serializer = OffsiteReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._review(True, serializer.validated_data["comment"])
+
+    @extend_schema(request=OffsiteRejectSerializer, responses=OffsiteCheckSerializer)
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        serializer = OffsiteRejectSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._review(False, serializer.validated_data["comment"])
 
 
 class BranchViewSet(

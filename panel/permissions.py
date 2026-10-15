@@ -3,6 +3,8 @@
 - Admin (superuser yoki rol `admin`) — hamma filial; filial va smenalarni o'zgartira oladi.
 - Menejer (rol `manager`) — faqat `Branch.managers` orqali biriktirilgan filiallar; filial/smenani faqat ko'radi.
 - Xodim — panelga kira olmaydi.
+- Undiruvchilarning ofisdan tashqari qaydlarini tasdiqlash: admin yoki "undiruvchilar davomatini tasdiqlaydi"
+  belgisi bor menejer (o'z filiallari bo'yicha).
 """
 
 from rest_framework.permissions import SAFE_METHODS, BasePermission
@@ -16,6 +18,10 @@ def is_admin(user) -> bool:
 
 def is_panel_user(user) -> bool:
     return bool(user and user.is_authenticated and user.is_active and (is_admin(user) or user.role == "manager"))
+
+
+def can_review_offsite(user) -> bool:
+    return is_panel_user(user) and (is_admin(user) or user.can_review_collector_attendance)
 
 
 def visible_branches(user):
@@ -42,6 +48,13 @@ class IsAdminOrReadOnly(BasePermission):
 
     def has_permission(self, request, view):
         return is_panel_user(request.user) and (request.method in SAFE_METHODS or is_admin(request.user))
+
+
+class IsCollectorReviewer(BasePermission):
+    message = "Undiruvchilar davomatini tasdiqlashga ruxsat yo'q."
+
+    def has_permission(self, request, view):
+        return can_review_offsite(request.user)
 
 
 class IsAdmin(BasePermission):

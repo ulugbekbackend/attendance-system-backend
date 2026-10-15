@@ -89,12 +89,23 @@ class ShiftDay(models.Model):
 
 
 class Employee(models.Model):
+    class Type(models.TextChoices):
+        OFFICE = "office", "Ofis xodimi"
+        COLLECTOR = "collector", "Undiruvchi"
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="employee", verbose_name="foydalanuvchi"
     )
     branch = models.ForeignKey(Branch, on_delete=models.PROTECT, related_name="employees", verbose_name="filial")
     shift = models.ForeignKey(Shift, on_delete=models.PROTECT, related_name="employees", verbose_name="smena")
     position = models.CharField("lavozim", max_length=150, blank=True)
+    employee_type = models.CharField(
+        "xodim turi",
+        max_length=16,
+        choices=Type.choices,
+        default=Type.OFFICE,
+        help_text="Undiruvchi ofisdan tashqarida ham Keldim/Ketdim qila oladi — tekshiruvchi tasdiqlaydi.",
+    )
     is_active = models.BooleanField("faol", default=True)
     can_enroll = models.BooleanField(
         "yuz ro'yxatiga ruxsat",
@@ -115,6 +126,10 @@ class Employee(models.Model):
     @property
     def has_consent(self) -> bool:
         return self.consent_given_at is not None
+
+    @property
+    def is_collector(self) -> bool:
+        return self.employee_type == self.Type.COLLECTOR
 
 
 class Holiday(models.Model):

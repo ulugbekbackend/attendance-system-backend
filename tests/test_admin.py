@@ -85,6 +85,7 @@ def employee_form(**overrides):
         "password2": "Kuchli-parol-2026",
         "branch": BranchFactory().pk,
         "shift": ShiftFactory().pk,
+        "employee_type": "office",
         "can_enroll": "on",
     }
     data.update(overrides)
