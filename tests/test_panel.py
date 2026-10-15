@@ -414,3 +414,41 @@ def test_set_password_complexity(manager, branch):
 
     assert weak.status_code == 400
     assert strong.status_code == 204
+
+
+# --- Bayramlar ---
+
+
+def test_holidays_admin_crud_and_duplicate(admin, branch):
+    api = client_for(admin)
+
+    common = api.post(f"{BASE}/holidays/", {"date": "2026-09-01", "name": "Mustaqillik kuni"}, format="json")
+    assert common.status_code == 201, common.json()
+    assert (common.json()["branch"], common.json()["branch_name"]) == (None, None)
+    local = api.post(
+        f"{BASE}/holidays/", {"date": "2026-09-01", "name": "Filial kuni", "branch": branch.pk}, format="json"
+    )
+    assert local.status_code == 201, local.json()
+
+    duplicate = api.post(f"{BASE}/holidays/", {"date": "2026-09-01", "name": "Takror"}, format="json")
+    assert duplicate.status_code == 400
+    assert duplicate.json()["details"]["date"] == ["Shu sana allaqachon umumiy bayram."]
+
+    holiday_id = common.json()["id"]
+    renamed = api.patch(f"{BASE}/holidays/{holiday_id}/", {"name": "Mustaqillik bayrami"}, format="json")
+    assert (renamed.status_code, renamed.json()["name"]) == (200, "Mustaqillik bayrami")
+    assert api.delete(f"{BASE}/holidays/{holiday_id}/").status_code == 204
+    assert list(Holiday.objects.values_list("name", flat=True)) == ["Filial kuni"]
+
+
+def test_holidays_manager_reads_own_and_common_only(manager, branch, other_branch):
+    Holiday.objects.create(date=date(2026, 9, 1), name="Mustaqillik kuni")
+    Holiday.objects.create(date=date(2026, 9, 2), name="Mening filialim", branch=branch)
+    Holiday.objects.create(date=date(2026, 9, 3), name="Boshqa filial", branch=other_branch)
+    Holiday.objects.create(date=date(2025, 9, 1), name="O'tgan yil")
+    api = client_for(manager)
+
+    names = [h["name"] for h in api.get(f"{BASE}/holidays/?year=2026").json()]
+    assert names == ["Mustaqillik kuni", "Mening filialim"]
+    response = api.post(f"{BASE}/holidays/", {"date": "2026-10-01", "name": "X"}, format="json")
+    assert response.status_code == 403

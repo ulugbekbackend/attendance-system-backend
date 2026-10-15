@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from attendance.models import AttendanceAttempt
 from config.exceptions import ApiError
 from faces.models import FaceTemplate
-from organization.models import Branch, Employee, Shift
+from organization.models import Branch, Employee, Holiday, Shift
 from organization.services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
 from .daily import STATUSES, daily_rows, summary
@@ -25,8 +25,10 @@ from .serializers import (
     DailySummarySerializer,
     EmployeeCreateSerializer,
     EmployeeUpdateSerializer,
+    HolidayQuerySerializer,
     PanelBranchSerializer,
     PanelEmployeeSerializer,
+    PanelHolidaySerializer,
     PanelShiftSerializer,
     ProfileSerializer,
     SetPasswordSerializer,
@@ -307,3 +309,41 @@ class ShiftViewSet(
             .annotate(employee_count=Count("employees", filter=Q(employees__is_active=True)))
             .order_by("name")
         )
+
+
+class HolidayViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Bayram kunlari: admin o'zgartiradi, menejer ko'radi (umumiy + o'z filiallari)."""
+
+    permission_classes = [IsAdminOrReadOnly]
+    serializer_class = PanelHolidaySerializer
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("year", int, description="Yil (standart: hammasi)"),
+            OpenApiParameter("branch", int, description="Filial ID — shu filialniki va umumiylar"),
+        ]
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Holiday.objects.none()
+        queryset = Holiday.objects.filter(
+            Q(branch__isnull=True) | Q(branch__in=visible_branches(self.request.user))
+        ).select_related("branch")
+        if self.action == "list":
+            query = HolidayQuerySerializer(data=self.request.query_params)
+            query.is_valid(raise_exception=True)
+            if year := query.validated_data.get("year"):
+                queryset = queryset.filter(date__year=year)
+            if branch := query.validated_data.get("branch"):
+                queryset = queryset.filter(Q(branch__isnull=True) | Q(branch_id=branch))
+        return queryset.order_by("date", "branch__name")

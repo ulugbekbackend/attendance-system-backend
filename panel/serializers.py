@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from accounts.phone import normalize_phone
 from attendance.models import AttendanceAttempt
-from organization.models import Branch, Employee, Shift, ShiftDay
+from organization.models import Branch, Employee, Holiday, Shift, ShiftDay
 
 from .daily import STATUSES
 from .permissions import visible_branches
@@ -303,3 +303,34 @@ class PanelShiftSerializer(serializers.ModelSerializer):
             shift.days.all().delete()
             ShiftDay.objects.bulk_create(ShiftDay(shift=shift, **day) for day in days)
         return shift
+
+
+# --- Bayramlar ---
+
+
+class PanelHolidaySerializer(serializers.ModelSerializer):
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), allow_null=True, required=False, help_text="Bo'sh — barcha filiallar"
+    )
+    branch_name = serializers.CharField(source="branch.name", read_only=True, allow_null=True, default=None)
+
+    class Meta:
+        model = Holiday
+        fields = ["id", "date", "name", "branch", "branch_name"]
+        validators = []  # takrorlanish quyida o'zbekcha xabar bilan tekshiriladi
+
+    def validate(self, attrs):
+        day = attrs.get("date", getattr(self.instance, "date", None))
+        branch = attrs["branch"] if "branch" in attrs else getattr(self.instance, "branch", None)
+        clash = Holiday.objects.filter(date=day, branch=branch)
+        if self.instance:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            message = "Bu filialda shu sana allaqachon bayram." if branch else "Shu sana allaqachon umumiy bayram."
+            raise serializers.ValidationError({"date": message})
+        return attrs
+
+
+class HolidayQuerySerializer(serializers.Serializer):
+    year = serializers.IntegerField(required=False, min_value=2000, max_value=2100)
+    branch = serializers.IntegerField(required=False)

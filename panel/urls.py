@@ -8,6 +8,7 @@ router.register("attempts", views.AttemptViewSet, basename="panel-attempt")
 router.register("employees", views.EmployeeViewSet, basename="panel-employee")
 router.register("branches", views.BranchViewSet, basename="panel-branch")
 router.register("shifts", views.ShiftViewSet, basename="panel-shift")
+router.register("holidays", views.HolidayViewSet, basename="panel-holiday")
 
 urlpatterns = [
     path("profile/", views.ProfileView.as_view(), name="panel-profile"),
