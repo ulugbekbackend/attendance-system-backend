@@ -15,7 +15,7 @@ from faces.models import FaceTemplate
 from organization.models import Branch, Employee, Shift
 from organization.services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
-from .daily import daily_rows, summary
+from .daily import STATUSES, daily_rows, summary
 from .permissions import IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
 from .serializers import (
     AttemptQuerySerializer,
@@ -65,7 +65,7 @@ def _daily_scope(request):
     employees = visible_employees(request.user)
     if branch := query.validated_data.get("branch"):
         employees = employees.filter(branch_id=branch)
-    return day, employees
+    return day, employees, query.validated_data.get("status")
 
 
 DAILY_PARAMS = [
@@ -79,17 +79,23 @@ class DashboardView(APIView):
 
     @extend_schema(parameters=DAILY_PARAMS, responses=DailySummarySerializer)
     def get(self, request):
-        day, employees = _daily_scope(request)
+        day, employees, _ = _daily_scope(request)
         return Response(DailySummarySerializer({"date": day, **summary(daily_rows(employees, day))}).data)
 
 
 class DailyView(APIView):
     permission_classes = [IsPanelUser]
 
-    @extend_schema(parameters=DAILY_PARAMS, responses=DailyRowSerializer(many=True))
+    @extend_schema(
+        parameters=[*DAILY_PARAMS, OpenApiParameter("status", str, enum=STATUSES, description="Holat bo'yicha filtr")],
+        responses=DailyRowSerializer(many=True),
+    )
     def get(self, request):
-        day, employees = _daily_scope(request)
-        return Response(DailyRowSerializer(daily_rows(employees, day), many=True).data)
+        day, employees, status_filter = _daily_scope(request)
+        rows = daily_rows(employees, day)
+        if status_filter:
+            rows = [row for row in rows if row.status == status_filter]
+        return Response(DailyRowSerializer(rows, many=True).data)
 
 
 class AttemptViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):

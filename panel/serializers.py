@@ -76,6 +76,7 @@ class DailyRowSerializer(serializers.Serializer):
 class DailyQuerySerializer(serializers.Serializer):
     date = serializers.DateField(required=False)
     branch = serializers.IntegerField(required=False)
+    status = serializers.ChoiceField(choices=STATUSES, required=False)
 
 
 # --- Urinishlar ---

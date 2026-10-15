@@ -140,6 +140,19 @@ def test_daily_branch_filter_for_admin(admin, branch, other_branch):
     assert len(api.get(f"{BASE}/attendance/daily/?date={MONDAY}&branch={branch.pk}").json()) == 1
 
 
+def test_daily_status_filter(manager, branch):
+    on_time = EmployeeFactory(branch=branch)
+    late = EmployeeFactory(branch=branch)
+    checked_in(on_time, MONDAY, 8, 55)
+    checked_in(late, MONDAY, 9, 25, late=25)
+    api = client_for(manager)
+
+    rows = api.get(f"{BASE}/attendance/daily/?date={MONDAY}&status=late").json()
+    assert [r["employee"]["id"] for r in rows] == [late.pk]
+    response = api.get(f"{BASE}/attendance/daily/?date={MONDAY}&status=nope")
+    assert (response.status_code, response.json()["code"]) == (400, "validation_error")
+
+
 def test_daily_holiday_common_and_branch(manager, branch, other_branch):
     came = EmployeeFactory(branch=branch)
     stayed = EmployeeFactory(branch=branch)
