@@ -1,6 +1,11 @@
+from collections import defaultdict
+from datetime import date
+
 from django.db import transaction
 
 from faces.services import delete_face_data
+
+from .models import Holiday
 
 
 @transaction.atomic
@@ -44,3 +49,16 @@ def close_enroll(employee) -> None:
     """Adashib ochilgan yuz ro'yxatini yopish (mavjud shablonlarga tegmaydi)."""
     employee.can_enroll = False
     employee.save(update_fields=["can_enroll"])
+
+
+def holidays_between(date_from: date, date_to: date) -> dict[date, dict[int | None, str]]:
+    """Davrdagi bayramlar: {sana: {filial_id yoki None (umumiy): nomi}} — bitta so'rov."""
+    result: dict[date, dict[int | None, str]] = defaultdict(dict)
+    for holiday in Holiday.objects.filter(date__gte=date_from, date__lte=date_to):
+        result[holiday.date][holiday.branch_id] = holiday.name
+    return result
+
+
+def holiday_name(day_holidays: dict[int | None, str], branch_id: int) -> str | None:
+    """Filialga xos bayram umumiysidan ustun."""
+    return day_holidays.get(branch_id) or day_holidays.get(None)

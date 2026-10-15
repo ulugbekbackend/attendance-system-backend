@@ -38,6 +38,7 @@ class DailySummarySerializer(serializers.Serializer):
     late = serializers.IntegerField()
     absent = serializers.IntegerField()
     waiting = serializers.IntegerField(help_text="Smena hali tugamagan, kelmagan")
+    holiday = serializers.IntegerField(help_text="Bayram sababli kelmaganlar")
     day_off = serializers.IntegerField()
     checked_out = serializers.IntegerField()
 
@@ -65,6 +66,7 @@ class DailyRowSerializer(serializers.Serializer):
     check_out_status = serializers.CharField(source="attendance.check_out_status", allow_blank=True, default="")
     early_leave_minutes = serializers.IntegerField(source="attendance.early_leave_minutes", default=0)
     worked_minutes = serializers.IntegerField(allow_null=True)
+    holiday = serializers.CharField(allow_null=True, help_text="Bayram nomi (shu kun bayram bo'lsa)")
     has_check_in_photo = serializers.SerializerMethodField()
 
     def get_has_check_in_photo(self, obj) -> bool:

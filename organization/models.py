@@ -115,3 +115,44 @@ class Employee(models.Model):
     @property
     def has_consent(self) -> bool:
         return self.consent_given_at is not None
+
+
+class Holiday(models.Model):
+    """Bayram / ishlanmaydigan kun. Shu kuni kelmagan xodim "kelmadi" emas, "bayram" deb ko'rinadi.
+
+    Kelgan xodimning check-in'i odatdagidek qabul qilinadi (bayramda ishlash taqiqlanmaydi).
+    """
+
+    date = models.DateField("sana")
+    name = models.CharField("nomi", max_length=150)
+    branch = models.ForeignKey(
+        Branch,
+        on_delete=models.CASCADE,
+        related_name="holidays",
+        verbose_name="filial",
+        null=True,
+        blank=True,
+        help_text="Bo'sh qoldirilsa — barcha filiallar uchun.",
+    )
+    created_at = models.DateTimeField("yaratilgan", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "bayram kuni"
+        verbose_name_plural = "bayram kunlari"
+        ordering = ["date"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["date", "branch"],
+                name="holiday_unique_branch_date",
+                violation_error_message="Bu filialda shu sana allaqachon bayram.",
+            ),
+            models.UniqueConstraint(
+                fields=["date"],
+                condition=models.Q(branch__isnull=True),
+                name="holiday_unique_common_date",
+                violation_error_message="Shu sana allaqachon umumiy bayram.",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.date:%d.%m.%Y} — {self.name}" + (f" ({self.branch})" if self.branch_id else "")

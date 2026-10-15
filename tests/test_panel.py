@@ -7,7 +7,7 @@ from rest_framework.test import APIClient
 
 from attendance.models import Attendance, AttendanceAttempt
 from faces.models import FaceTemplate
-from organization.models import Employee, Shift
+from organization.models import Employee, Holiday, Shift
 
 from .factories import BranchFactory, EmployeeFactory, ShiftFactory, UserFactory
 
@@ -116,6 +116,7 @@ def test_daily_statuses_and_dashboard(manager, branch, other_branch):
         "late": 1,
         "absent": 0,
         "waiting": 1,
+        "holiday": 0,
         "day_off": 0,
         "checked_out": 1,
     }
@@ -137,6 +138,35 @@ def test_daily_branch_filter_for_admin(admin, branch, other_branch):
 
     assert len(api.get(f"{BASE}/attendance/daily/?date={MONDAY}").json()) == 2
     assert len(api.get(f"{BASE}/attendance/daily/?date={MONDAY}&branch={branch.pk}").json()) == 1
+
+
+def test_daily_holiday_common_and_branch(manager, branch, other_branch):
+    came = EmployeeFactory(branch=branch)
+    stayed = EmployeeFactory(branch=branch)
+    Holiday.objects.create(date=MONDAY, name="Filial bayrami", branch=branch)
+    Holiday.objects.create(date=MONDAY, name="Boshqa filial bayrami", branch=other_branch)
+    checked_in(came, MONDAY, 9, 0)  # bayramda ham kelish qabul qilinadi
+    api = client_for(manager)
+
+    with time_machine.travel(at(MONDAY, 19), tick=False):
+        rows = api.get(f"{BASE}/attendance/daily/").json()
+        dashboard = api.get(f"{BASE}/dashboard/").json()
+
+    by_id = {r["employee"]["id"]: r for r in rows}
+    assert by_id[came.pk]["status"] == "present"
+    assert (by_id[stayed.pk]["status"], by_id[stayed.pk]["holiday"]) == ("holiday", "Filial bayrami")
+    assert (dashboard["scheduled"], dashboard["holiday"], dashboard["absent"]) == (1, 1, 0)
+
+
+def test_daily_common_holiday_applies_to_all_branches(admin, branch, other_branch):
+    EmployeeFactory(branch=branch)
+    EmployeeFactory(branch=other_branch)
+    Holiday.objects.create(date=MONDAY, name="Mustaqillik kuni")
+
+    with time_machine.travel(at(MONDAY, 19), tick=False):
+        rows = client_for(admin).get(f"{BASE}/attendance/daily/").json()
+
+    assert [r["status"] for r in rows] == ["holiday", "holiday"]
 
 
 # --- Urinishlar ---

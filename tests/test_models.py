@@ -12,10 +12,10 @@ from django.db.models import ProtectedError
 from accounts.models import ConsentText
 from attendance.models import Attendance, AttendanceAttempt
 from faces.models import EMBEDDING_DIMENSIONS, FaceTemplate
-from organization.models import Shift, ShiftDay
+from organization.models import Holiday, Shift, ShiftDay
 from organization.services import deactivate_employee, open_enroll, reset_face
 
-from .factories import EmployeeFactory, ShiftFactory
+from .factories import BranchFactory, EmployeeFactory, ShiftFactory
 
 pytestmark = pytest.mark.django_db
 TZ = ZoneInfo("Asia/Tashkent")
@@ -89,6 +89,17 @@ def test_only_one_consent_text_can_be_active():
 
 
 # --- Davomat ---
+
+
+def test_holiday_unique_per_date_common_and_branch():
+    branch = BranchFactory()
+    day = date(2026, 9, 1)
+    Holiday.objects.create(date=day, name="Mustaqillik kuni")
+    Holiday.objects.create(date=day, name="Filial bayrami", branch=branch)  # umumiy bilan bir kunda — mumkin
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Holiday.objects.create(date=day, name="Takror")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Holiday.objects.create(date=day, name="Takror", branch=branch)
 
 
 def test_attendance_unique_per_employee_and_date():

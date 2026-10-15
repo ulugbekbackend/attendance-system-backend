@@ -1,7 +1,7 @@
 from django.contrib import admin, messages
 
 from .forms import EmployeeCreationForm
-from .models import Branch, Employee, Shift, ShiftDay
+from .models import Branch, Employee, Holiday, Shift, ShiftDay
 from .services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
 
@@ -34,6 +34,13 @@ class ShiftAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related("days")
+
+
+@admin.register(Holiday)
+class HolidayAdmin(admin.ModelAdmin):
+    list_display = ("date", "name", "branch")
+    list_filter = ("branch",)
+    date_hierarchy = "date"
 
 
 @admin.register(Employee)
