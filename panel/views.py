@@ -16,6 +16,7 @@ from organization.models import Branch, Employee, Holiday, Shift
 from organization.services import activate_employee, close_enroll, deactivate_employee, open_enroll, reset_face
 
 from .daily import STATUSES, daily_rows, summary
+from .period import period_stats
 from .permissions import IsAdminOrReadOnly, IsPanelUser, is_admin, visible_branches, visible_employees
 from .serializers import (
     AttemptQuerySerializer,
@@ -32,6 +33,8 @@ from .serializers import (
     PanelShiftSerializer,
     ProfileSerializer,
     SetPasswordSerializer,
+    StatsQuerySerializer,
+    StatsSummarySerializer,
 )
 
 
@@ -98,6 +101,30 @@ class DailyView(APIView):
         if status_filter:
             rows = [row for row in rows if row.status == status_filter]
         return Response(DailyRowSerializer(rows, many=True).data)
+
+
+class StatsSummaryView(APIView):
+    """Davr statistikasi: jami va xodimlar bo'yicha (standart: joriy oy boshidan bugungacha, ko'pi bilan 62 kun)."""
+
+    permission_classes = [IsPanelUser]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("date_from", str, description="YYYY-MM-DD (standart: oy boshi)"),
+            OpenApiParameter("date_to", str, description="YYYY-MM-DD (standart: bugun)"),
+            OpenApiParameter("branch", int, description="Filial ID"),
+        ],
+        responses=StatsSummarySerializer,
+    )
+    def get(self, request):
+        query = StatsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = query.validated_data
+        employees = visible_employees(request.user)
+        if branch := params.get("branch"):
+            employees = employees.filter(branch_id=branch)
+        stats = period_stats(employees, params["date_from"], params["date_to"])
+        return Response(StatsSummarySerializer(stats).data)
 
 
 class AttemptViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):

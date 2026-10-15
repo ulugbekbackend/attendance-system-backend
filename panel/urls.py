@@ -14,5 +14,6 @@ urlpatterns = [
     path("profile/", views.ProfileView.as_view(), name="panel-profile"),
     path("dashboard/", views.DashboardView.as_view(), name="panel-dashboard"),
     path("attendance/daily/", views.DailyView.as_view(), name="panel-daily"),
+    path("stats/summary/", views.StatsSummaryView.as_view(), name="panel-stats-summary"),
     *router.urls,
 ]

@@ -182,6 +182,57 @@ def test_daily_common_holiday_applies_to_all_branches(admin, branch, other_branc
     assert [r["status"] for r in rows] == ["holiday", "holiday"]
 
 
+# --- Davr statistikasi ---
+
+
+def test_stats_summary_counts_and_scope(manager, branch, other_branch):
+    ali = EmployeeFactory(branch=branch, user=UserFactory(last_name="Aliyev"))
+    vali = EmployeeFactory(branch=branch, user=UserFactory(last_name="Valiyev"))
+    EmployeeFactory(branch=other_branch)  # menejerga ko'rinmaydi
+    tuesday, wednesday = date(2026, 10, 13), date(2026, 10, 14)
+    checked_in(ali, MONDAY, 8, 50, out=(18, 0))
+    checked_in(ali, tuesday, 9, 20, late=20, out=(17, 0))
+    Attendance.objects.filter(employee=ali, date=tuesday).update(check_out_status="early_leave")
+    checked_in(vali, MONDAY, 9, 40, late=40)
+    Holiday.objects.create(date=wednesday, name="Bayram")
+
+    with time_machine.travel(at(wednesday, 19), tick=False):
+        body = client_for(manager).get(f"{BASE}/stats/summary/?date_from={MONDAY}&date_to=2026-10-31").json()
+
+    assert (body["date_from"], body["date_to"], body["employees_count"]) == ("2026-10-12", "2026-10-14", 2)
+    assert body["totals"] == {
+        "work_days": 4,  # Ali 2 kun keldi, Vali 1 keldi + 1 kelmadi; chorshanba — bayram
+        "came": 3,
+        "on_time": 1,
+        "late": 2,
+        "late_minutes": 60,
+        "average_late_minutes": 30,
+        "average_check_in": "09:17",  # (8:50 + 9:20 + 9:40) / 3
+        "early_leave": 1,
+        "absent": 1,
+        "holiday": 2,
+        "worked_minutes": 9 * 60 + 10 + 7 * 60 + 40,
+    }
+    rows = {r["employee"]["id"]: r for r in body["employees"]}
+    assert (rows[ali.pk]["came"], rows[ali.pk]["average_check_in"]) == (2, "09:05")
+    assert (rows[vali.pk]["absent"], rows[vali.pk]["late_minutes"]) == (1, 40)
+
+
+def test_stats_summary_default_period_and_limits(manager, branch):
+    EmployeeFactory(branch=branch)
+    api = client_for(manager)
+
+    with time_machine.travel(at(MONDAY, 19), tick=False):
+        body = api.get(f"{BASE}/stats/summary/").json()
+        too_long = api.get(f"{BASE}/stats/summary/?date_from=2026-08-01&date_to=2026-10-12")
+        reversed_ = api.get(f"{BASE}/stats/summary/?date_from=2026-10-12&date_to=2026-10-01")
+
+    assert (body["date_from"], body["date_to"]) == ("2026-10-01", "2026-10-12")
+    assert body["employees"][0]["average_check_in"] is None
+    assert too_long.status_code == 400 and "date_to" in too_long.json()["details"]
+    assert reversed_.status_code == 400 and "date_from" in reversed_.json()["details"]
+
+
 # --- Urinishlar ---
 
 

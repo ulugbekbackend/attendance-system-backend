@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.phone import normalize_phone
@@ -8,6 +9,7 @@ from attendance.models import AttendanceAttempt
 from organization.models import Branch, Employee, Holiday, Shift, ShiftDay
 
 from .daily import STATUSES
+from .period import MAX_DAYS
 from .permissions import visible_branches
 
 
@@ -77,6 +79,51 @@ class DailyQuerySerializer(serializers.Serializer):
     date = serializers.DateField(required=False)
     branch = serializers.IntegerField(required=False)
     status = serializers.ChoiceField(choices=STATUSES, required=False)
+
+
+# --- Davr statistikasi ---
+
+
+class StatsQuerySerializer(serializers.Serializer):
+    date_from = serializers.DateField(required=False)
+    date_to = serializers.DateField(required=False)
+    branch = serializers.IntegerField(required=False)
+
+    def validate(self, attrs):
+        today = timezone.localdate()
+        attrs.setdefault("date_to", today)
+        attrs.setdefault("date_from", attrs["date_to"].replace(day=1))
+        if attrs["date_from"] > attrs["date_to"]:
+            raise serializers.ValidationError({"date_from": "Boshlanish sanasi tugash sanasidan keyin bo'lmasin."})
+        if (attrs["date_to"] - attrs["date_from"]).days + 1 > MAX_DAYS:
+            raise serializers.ValidationError({"date_to": f"Davr {MAX_DAYS} kundan oshmasin."})
+        return attrs
+
+
+class StatsTotalsSerializer(serializers.Serializer):
+    work_days = serializers.IntegerField(help_text="Ish kunlari (kelgan + kelmagan)")
+    came = serializers.IntegerField()
+    on_time = serializers.IntegerField()
+    late = serializers.IntegerField()
+    late_minutes = serializers.IntegerField(help_text="Kechikish daqiqalari jami")
+    average_late_minutes = serializers.IntegerField(help_text="Bitta kechikishga o'rtacha daqiqa")
+    average_check_in = serializers.CharField(allow_null=True, help_text="O'rtacha kelish vaqti, HH:MM")
+    early_leave = serializers.IntegerField()
+    absent = serializers.IntegerField()
+    holiday = serializers.IntegerField()
+    worked_minutes = serializers.IntegerField()
+
+
+class StatsEmployeeRowSerializer(StatsTotalsSerializer):
+    employee = PanelEmployeeBriefSerializer()
+
+
+class StatsSummarySerializer(serializers.Serializer):
+    date_from = serializers.DateField()
+    date_to = serializers.DateField(help_text="Bugundan keyingi kunlar hisobga olinmaydi")
+    employees_count = serializers.IntegerField()
+    totals = StatsTotalsSerializer()
+    employees = StatsEmployeeRowSerializer(many=True)
 
 
 # --- Urinishlar ---
